@@ -1,10 +1,13 @@
-"""Medication adherence tracking and dose confirmation helpers."""
+"""Medication adherence tracking and dose confirmation helpers with RBAC & input sanitization."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+
+from core.authz import ActorContext, authorize_action
+from core.validation import sanitize_plain_text
 
 
 @dataclass
@@ -66,8 +69,17 @@ def update_dose_status(
     actor_role: str = "patient",
     note: str = "",
     timestamp: str | None = None,
+    actor: ActorContext | None = None,
 ) -> dict[str, Any] | None:
-    """Update a scheduled dose status, refresh latest adherence chart point, and log timeline."""
+    """Update a scheduled dose status after checking role authorization and sanitizing notes."""
+    if new_status not in {"taken", "missed", "needs_help", "pending"}:
+        raise ValueError(f"Invalid dose status '{new_status}'.")
+
+    if actor is not None:
+        cap = "confirm_own_doses" if actor.role_key == "patient" else "log_doses_for_patient"
+        authorize_action(actor, patient, cap)
+
+    safe_note = sanitize_plain_text(note, max_len=200) if note else ""
     ts = timestamp or datetime.now().strftime("%Y-%m-%d %H:%M")
     meds_by_id = {m["med_id"]: m for m in patient.get("medications", [])}
     updated_dose = None
@@ -77,8 +89,8 @@ def update_dose_status(
             dose["status"] = new_status
             dose["confirmed_by"] = actor_role
             dose["confirmed_at"] = ts
-            if note:
-                dose["note"] = note
+            if safe_note:
+                dose["note"] = safe_note
             updated_dose = dose
             break
 
@@ -96,7 +108,7 @@ def update_dose_status(
             "timestamp": ts,
             "category": "adherence",
             "title": f"{med_name} marked '{new_status}' ({updated_dose.get('slot_label', '')})",
-            "detail": f"Confirmed by {actor_role}." + (f" Note: {note}" if note else ""),
+            "detail": f"Confirmed by {actor_role}." + (f" Note: {safe_note}" if safe_note else ""),
         }
     )
     return updated_dose

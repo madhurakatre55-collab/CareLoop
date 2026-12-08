@@ -1,10 +1,10 @@
-"""Doctor visit handoff brief generation and compact QR code encoding."""
+"""Doctor visit handoff brief generation, sanitization, and non-PHI QR/token linking."""
 
 from __future__ import annotations
 
 import io
 import json
-import urllib.parse
+import secrets
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +14,7 @@ from core.adherence import AdherenceSummary
 from core.care_gaps import CareGap
 from core.safety_engine import SafetyAlert
 from core.triage import TriageResult
+from core.validation import sanitize_markdown_text
 
 
 def build_handoff_brief(
@@ -27,9 +28,9 @@ def build_handoff_brief(
     recent_symptoms = patient.get("symptom_logs", [])[-5:]
     active_meds = [
         {
-            "clinical_name": m.get("clinical_name"),
-            "clinical_regimen": m.get("clinical_regimen"),
-            "source_doc": m.get("source_doc"),
+            "clinical_name": sanitize_markdown_text(m.get("clinical_name", ""), 120),
+            "clinical_regimen": sanitize_markdown_text(m.get("clinical_regimen", ""), 160),
+            "source_doc": sanitize_markdown_text(m.get("source_doc", ""), 120),
             "flagged_hold": bool(m.get("flagged_hold", False)),
         }
         for m in patient.get("medications", [])
@@ -38,45 +39,50 @@ def build_handoff_brief(
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "disclaimer": "AI-organized recovery brief for clinician review only. Not a diagnosis or autonomous order.",
         "patient_id": patient.get("patient_id"),
-        "patient_name": patient.get("name"),
+        "patient_name": sanitize_markdown_text(patient.get("name", ""), 100),
         "age_sex": f"{patient.get('age')}Y / {patient.get('sex')}",
         "discharge_date": patient.get("discharge_date"),
-        "hospital": patient.get("hospital_name"),
-        "clinical_summary": patient.get("primary_condition_clinical"),
+        "hospital": sanitize_markdown_text(patient.get("hospital_name", ""), 140),
+        "clinical_summary": sanitize_markdown_text(patient.get("primary_condition_clinical", ""), 260),
         "risk_level": triage.risk_level.upper(),
-        "triage_reasons": triage.reasons,
-        "allergies": [f"{a.get('allergen')} ({a.get('reaction')})" for a in patient.get("allergies", [])],
+        "triage_reasons": [sanitize_markdown_text(r, 200) for r in triage.reasons],
+        "allergies": [
+            sanitize_markdown_text(f"{a.get('allergen')} ({a.get('reaction')})", 180)
+            for a in patient.get("allergies", [])
+        ],
         "adherence": {
             "today_pct": adherence.adherence_pct,
             "taken": adherence.taken_count,
             "missed": adherence.missed_count,
             "needs_help": adherence.needs_help_count,
             "pending": adherence.pending_count,
-            "overdue_critical": [d["med_name"] for d in adherence.overdue_critical_doses],
+            "overdue_critical": [sanitize_markdown_text(d["med_name"], 120) for d in adherence.overdue_critical_doses],
         },
         "medications": active_meds,
         "safety_alerts": [
             {
                 "severity": a.severity.upper(),
-                "title": a.title,
-                "explanation": a.explanation,
-                "recommended_action": a.recommended_action,
+                "title": sanitize_markdown_text(a.title, 160),
+                "explanation": sanitize_markdown_text(a.explanation, 260),
+                "recommended_action": sanitize_markdown_text(a.recommended_action, 240),
             }
             for a in safety_alerts
         ],
         "recent_symptoms": [
-            f"{s.get('timestamp')}: {s.get('label')} ({s.get('severity')}) — {s.get('notes', '')}"
+            sanitize_markdown_text(
+                f"{s.get('timestamp')}: {s.get('label')} ({s.get('severity')}) — {s.get('notes', '')}", 260
+            )
             for s in recent_symptoms
         ],
         "recent_vitals": list(patient.get("vitals_logs", []))[-5:],
-        "care_gaps": [f"[{g.priority.upper()}] {g.title}: {g.detail}" for g in care_gaps],
-        "patient_caregiver_questions": list(patient.get("doctor_questions", [])),
+        "care_gaps": [sanitize_markdown_text(f"[{g.priority.upper()}] {g.title}: {g.detail}", 260) for g in care_gaps],
+        "patient_caregiver_questions": [sanitize_markdown_text(q, 240) for q in patient.get("doctor_questions", [])],
         "clinician_drafts": list(patient.get("clinician_drafts", [])),
     }
 
 
 def format_handoff_markdown(brief: dict[str, Any]) -> str:
-    """Render concise clinical handoff brief as clean Markdown for export or quick reading."""
+    """Render concise clinical handoff brief as neutralized Markdown without injectable links."""
     lines = [
         f"# CareLoop Clinician Handoff Brief — {brief['patient_name']} ({brief['age_sex']})",
         f"> {brief['disclaimer']}",
@@ -115,8 +121,10 @@ def format_handoff_markdown(brief: dict[str, Any]) -> str:
         lines.extend(["", "## Home Vitals"])
         for v in brief["recent_vitals"]:
             lines.append(
-                f"- {v.get('timestamp')}: BP {v.get('bp') or '—'}, Sugar {v.get('sugar') or '—'}, "
-                f"Temp {v.get('temp') or '—'}, SpO2 {v.get('spo2') or '—'}"
+                f"- {v.get('timestamp')}: BP {sanitize_markdown_text(str(v.get('bp') or '—'), 30)}, "
+                f"Sugar {sanitize_markdown_text(str(v.get('sugar') or '—'), 30)}, "
+                f"Temp {sanitize_markdown_text(str(v.get('temp') or '—'), 30)}, "
+                f"SpO2 {sanitize_markdown_text(str(v.get('spo2') or '—'), 30)}"
             )
 
     lines.extend(["", "## Open Care Gaps"])
@@ -132,7 +140,7 @@ def format_handoff_markdown(brief: dict[str, Any]) -> str:
 
 def build_compact_handoff_payload(brief: dict[str, Any]) -> tuple[str, str]:
     """
-    Create a compact JSON summary (suitable for QR encoding) and a shareable query-link fragment.
+    Create a compact JSON summary (for in-clinic offline QR scanning) and a non-PHI opaque share reference.
     """
     compact = {
         "app": "CareLoop",
@@ -147,9 +155,9 @@ def build_compact_handoff_payload(brief: dict[str, Any]) -> tuple[str, str]:
         "gen": brief["generated_at"],
     }
     compact_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
-    encoded = urllib.parse.quote(compact_json)
-    pid = urllib.parse.quote(str(brief.get("patient_id", "")))
-    share_link = f"?active_role=Doctor+view&active_patient_id={pid}&handoff={encoded[:400]}"
+    # Opaque reference token prevents leaking patient names, IDs, or allergies in URLs / server logs
+    opaque_ref = secrets.token_urlsafe(18)
+    share_link = f"?handoff_ref={opaque_ref}"
     return compact_json, share_link
 
 

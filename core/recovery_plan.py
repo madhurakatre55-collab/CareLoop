@@ -6,6 +6,9 @@ from datetime import datetime
 from typing import Any
 
 from core.extraction import ExtractedMedicalRecord
+from core.ingestion import load_safety_rules, sanitize_filename
+from core.safety_engine import evaluate_medication_safety
+from core.validation import sanitize_markdown_text
 
 
 def apply_extracted_record(
@@ -14,54 +17,52 @@ def apply_extracted_record(
     filename: str,
     engine_used: str,
     timestamp: str | None = None,
+    rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Merge extracted medications, allergies, follow-ups, labs, and instructions into patient state.
-
-    Returns a compact summary dict describing what was added or resolved (e.g., closing a missing lab gap).
     """
     ts = timestamp or datetime.now().strftime("%Y-%m-%d %H:%M")
+    safe_name = sanitize_filename(filename)
+    active_rules = rules or load_safety_rules()
     added_meds = 0
     resolved_labs = 0
     added_labs = 0
     added_followups = 0
 
-    # Merge allergies
     existing_allergens = {a.get("allergen", "").strip().lower() for a in patient.get("allergies", [])}
     for alg in record.allergies_mentioned:
-        if alg.strip() and alg.strip().lower() not in existing_allergens:
+        cleaned_alg = sanitize_markdown_text(alg, max_len=80)
+        if cleaned_alg and cleaned_alg.lower() not in existing_allergens:
             patient.setdefault("allergies", []).append(
                 {
-                    "allergen": alg.strip(),
+                    "allergen": cleaned_alg,
                     "reaction": "Extracted from uploaded document",
                     "severity": "high",
-                    "source": filename,
+                    "source": safe_name,
                 }
             )
-            existing_allergens.add(alg.strip().lower())
+            existing_allergens.add(cleaned_alg.lower())
 
-    # Merge medications (dedupe by clinical base name)
-    existing_med_keys = {m.get("clinical_name", "").strip().lower().split()[0] for m in patient.get("medications", []) if m.get("clinical_name")}
+    existing_med_keys = {
+        m.get("clinical_name", "").strip().lower().split()[0]
+        for m in patient.get("medications", [])
+        if m.get("clinical_name")
+    }
     meds_list = patient.setdefault("medications", [])
     schedule_list = patient.setdefault("dose_schedule", [])
-    allergen_lower_set = {a.get("allergen", "").strip().lower() for a in patient.get("allergies", [])}
 
     for idx, em in enumerate(record.medications):
-        first_word = em.clinical_name.strip().lower().split()[0]
-        if first_word in existing_med_keys:
+        tokens = em.clinical_name.strip().lower().split()
+        if not tokens or tokens[0] in existing_med_keys:
             continue
         med_id = f"med_ext_{len(meds_list) + 1}_{idx}"
-        # Flag hold immediately if matches known penicillin allergy text
-        flagged_hold = "penicillin" in allergen_lower_set and any(
-            k in em.clinical_name.lower() or k in em.drug_class.lower()
-            for k in ("amoxicillin", "augmentin", "penicillin", "ampicillin")
-        )
-        med_obj = {
+        candidate_med = {
             "med_id": med_id,
-            "clinical_name": em.clinical_name,
-            "clinical_regimen": em.clinical_regimen,
-            "drug_class": em.drug_class,
-            "source_doc": f"{filename} ({ts[:10]})",
+            "clinical_name": sanitize_markdown_text(em.clinical_name, max_len=120),
+            "clinical_regimen": sanitize_markdown_text(em.clinical_regimen, max_len=160),
+            "drug_class": sanitize_markdown_text(em.drug_class, max_len=60),
+            "source_doc": f"{safe_name} ({ts[:10]})",
             "plain_schedule": {
                 "en": em.plain_schedule_en,
                 "hi": em.plain_schedule_hi or em.plain_schedule_en,
@@ -71,14 +72,26 @@ def apply_extracted_record(
             "warning": {"en": em.warning_en, "hi": em.warning_en, "mr": em.warning_en},
             "times": em.times or ["09:00"],
             "critical": em.critical,
-            "flagged_hold": flagged_hold,
+            "flagged_hold": False,
         }
-        meds_list.append(med_obj)
-        existing_med_keys.add(first_word)
+
+        # Check candidate medication against ALL safety allergy rules (not just Penicillin)
+        probe_patient = {
+            "allergies": patient.get("allergies", []),
+            "medications": [candidate_med],
+        }
+        allergy_hits = [
+            a for a in evaluate_medication_safety(probe_patient, active_rules) if a.category == "allergy_conflict"
+        ]
+        flagged_hold = bool(allergy_hits)
+        candidate_med["flagged_hold"] = flagged_hold
+
+        meds_list.append(candidate_med)
+        existing_med_keys.add(tokens[0])
         added_meds += 1
 
         if not flagged_hold:
-            for t_idx, time_str in enumerate(med_obj["times"]):
+            for t_idx, time_str in enumerate(candidate_med["times"]):
                 schedule_list.append(
                     {
                         "dose_id": f"dose_{med_id}_{t_idx}",
@@ -88,11 +101,10 @@ def apply_extracted_record(
                         "status": "pending",
                         "confirmed_by": "",
                         "confirmed_at": "",
-                        "note": f"Added from {filename}",
+                        "note": f"Added from {safe_name}",
                     }
                 )
 
-    # Merge labs & resolve matching missing lab orders when an uploaded lab report arrives
     lab_orders = patient.setdefault("lab_orders", [])
     for lab in record.labs:
         if lab.status == "uploaded":
@@ -100,10 +112,21 @@ def apply_extracted_record(
             for existing in lab_orders:
                 if existing.get("status") == "missing":
                     existing_tokens = set(existing.get("test_name", "").lower().replace(",", " ").split())
-                    incoming_tokens = set(lab.test_name.lower().replace(",", " ").split()) | set(lab.summary.lower().replace(":", " ").split())
-                    if existing_tokens & incoming_tokens & {"hba1c", "glucose", "kidney", "creatinine", "potassium", "hemoglobin", "crp", "lft"}:
+                    incoming_tokens = set(lab.test_name.lower().replace(",", " ").split()) | set(
+                        lab.summary.lower().replace(":", " ").split()
+                    )
+                    if existing_tokens & incoming_tokens & {
+                        "hba1c",
+                        "glucose",
+                        "kidney",
+                        "creatinine",
+                        "potassium",
+                        "hemoglobin",
+                        "crp",
+                        "lft",
+                    }:
                         existing["status"] = "uploaded"
-                        existing["summary"] = f"Resolved via {filename}: {lab.summary}"
+                        existing["summary"] = f"Resolved via {safe_name}: {lab.summary}"
                         resolved_labs += 1
                         matched_missing = True
                         break
@@ -130,25 +153,26 @@ def apply_extracted_record(
             )
             added_labs += 1
 
-    # Merge follow-ups
     existing_fu_specs = {f.get("specialty", "").lower() for f in patient.get("followups", [])}
     for fu in record.followups:
-        if fu.specialty.lower() not in existing_fu_specs:
+        spec = sanitize_markdown_text(fu.specialty, max_len=120)
+        if spec and spec.lower() not in existing_fu_specs:
             patient.setdefault("followups", []).append(
                 {
                     "followup_id": f"fu_ext_{len(patient.get('followups', [])) + 1}",
-                    "specialty": fu.specialty,
-                    "clinician": fu.clinician,
+                    "specialty": spec,
+                    "clinician": sanitize_markdown_text(fu.clinician, max_len=120),
                     "due_date": fu.due_date,
                     "days_remaining": fu.days_remaining,
                     "booked": fu.booked,
-                    "prep_checklist": fu.prep_checklist or ["Bring updated medicine list and reports"],
+                    "prep_checklist": [
+                        sanitize_markdown_text(p, max_len=180) for p in (fu.prep_checklist or ["Bring updated medicine list and reports"])
+                    ],
                 }
             )
-            existing_fu_specs.add(fu.specialty.lower())
+            existing_fu_specs.add(spec.lower())
             added_followups += 1
 
-    # Append diet & warnings
     for tip in record.diet_and_lifestyle_en:
         en_tips = patient.setdefault("diet_and_lifestyle", {}).setdefault("en", [])
         if tip not in en_tips:
@@ -162,7 +186,7 @@ def apply_extracted_record(
         {
             "timestamp": ts,
             "category": "document",
-            "title": f"Document processed: {filename}",
+            "title": f"Document processed: {safe_name}",
             "detail": f"[{engine_used}] {record.summary_plain_en}",
         }
     )
