@@ -653,7 +653,7 @@ button[kind="secondary"]:hover {
   --careloop-green-soft: #EDF4FB;
   --careloop-blue: #5686C5;
   --careloop-border: #D8E4F0;
-  --careloop-canvas: #EEF4FA;
+  --careloop-canvas: #D9EAF7;
 }
 
 .st-key-careloop-about [data-testid="stNotification"] {
@@ -1024,6 +1024,112 @@ h1, h2, h3, h4 {
 
 [data-testid="stCaptionContainer"] {
   color: #6B7F92 !important;
+}
+
+/* Softer healthcare palette and clearer visual hierarchy */
+:root {
+  --careloop-ink: #1B3153;
+  --careloop-text: #42566F;
+  --careloop-muted: #71859D;
+  --careloop-blue: #5B91C9;
+  --careloop-blue-dark: #386FA4;
+  --careloop-blue-soft: #EDF5FC;
+  --careloop-mint: #DFF3EC;
+  --careloop-mint-dark: #397C69;
+  --careloop-lilac: #EEEAF8;
+  --careloop-lilac-dark: #67558E;
+  --careloop-amber: #FFF2CE;
+  --careloop-amber-dark: #956B20;
+  --careloop-coral: #FCE8E5;
+  --careloop-coral-dark: #A84D42;
+  --careloop-border: #DDE8F2;
+  --careloop-canvas: #D8EAF7;
+}
+
+[data-testid="stAppViewContainer"] {
+  background:
+    linear-gradient(135deg, #CFE3F3 0%, #DCECF8 48%, #C9DFF1 100%) !important;
+}
+
+[data-testid="stMainBlockContainer"] {
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 18px;
+}
+
+.careloop-topnav {
+  border-bottom-color: #D1E3F1;
+  background: #FFFFFF;
+}
+
+.careloop-nav-brand > span,
+button[kind="primary"],
+[data-testid="stSegmentedControl"] button[aria-checked="true"] {
+  background: #6599CC !important;
+  border-color: #6599CC !important;
+}
+
+button[kind="primary"]:hover {
+  background: #4F83B5 !important;
+  border-color: #4F83B5 !important;
+}
+
+[data-testid="stNotification"] {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+[data-testid="stAlert"] {
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+[data-testid="stAlert"] [role="heading"] {
+  font-size: 0.96rem !important;
+  letter-spacing: 0 !important;
+}
+
+[data-testid="stAlertContainer"]:has([data-baseweb="notification"]),
+[data-testid="stAlert"] {
+  border-width: 1px !important;
+}
+
+div[data-testid="stNotification"]:has(div[data-testid="stMarkdownContainer"]) {
+  background: #F7FBFF !important;
+}
+
+[data-testid="stMetric"] {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--careloop-border);
+  border-top: 3px solid #79A8D3;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(48, 91, 139, 0.055);
+}
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+  background: #FFFFFF !important;
+  border-color: #DEE8F2 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 7px 20px rgba(65, 104, 150, 0.055) !important;
+}
+
+.st-key-careloop_status_strip {
+  background: #FFFFFF !important;
+  border: 1px solid #D5E5F2 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 8px 24px rgba(65, 104, 150, 0.07) !important;
+}
+
+[data-testid="stSegmentedControl"] button {
+  background: #FFFFFF !important;
+  border: 1px solid #DCE8F3 !important;
+  color: #4C6480 !important;
+}
+
+[data-testid="stSegmentedControl"] button[aria-checked="true"] {
+  background: #6599CC !important;
+  color: #FFFFFF !important;
+  border-color: #6599CC !important;
+  box-shadow: 0 4px 12px rgba(101, 153, 204, 0.18);
 }
 
 @media (max-width: 640px) {

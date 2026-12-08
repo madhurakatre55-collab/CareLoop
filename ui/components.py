@@ -159,23 +159,16 @@ def render_risk_banner(triage: TriageResult, lang: str = "en") -> None:
     """Render risk level banner pairing icon + color + clear text (never color alone)."""
     reason_text = " ".join(triage.reasons)
     if triage.risk_level == "red":
-        st.error(
-            f"{reason_text}\n\n{triage.recommended_human_action}",
-            title=t("risk_red", lang),
-            icon=":material/emergency:",
-        )
+        color, icon, label = "red", ":material/emergency:", t("risk_red", lang)
     elif triage.risk_level == "yellow":
-        st.warning(
-            f"{reason_text}\n\n{triage.recommended_human_action}",
-            title=t("risk_yellow", lang),
-            icon=":material/warning:",
-        )
+        color, icon, label = "orange", ":material/warning:", t("risk_yellow", lang)
     else:
-        st.success(
-            f"{reason_text} {triage.recommended_human_action}",
-            title=t("risk_green", lang),
-            icon=":material/check_circle:",
-        )
+        color, icon, label = "green", ":material/check_circle:", t("risk_green", lang)
+
+    with st.container(border=True):
+        st.badge(label, icon=icon, color=color)
+        st.markdown(reason_text)
+        st.caption(triage.recommended_human_action)
 
 
 def render_activity_feed(feed: list[AgentActivityEntry], lang: str = "en") -> None:

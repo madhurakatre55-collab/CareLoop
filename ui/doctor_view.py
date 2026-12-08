@@ -132,11 +132,11 @@ def _render_handoff_brief(
         st.subheader("Active medication & allergy safety flags", icon=":material/warning:")
         for alert in brief["safety_alerts"]:
             if alert["severity"] == "HIGH":
-                st.error(
-                    f"{alert['explanation']}\n\nSuggested clinician/pharmacist action: {alert['recommended_action']}",
-                    title=f"[HIGH] {alert['title']}",
-                    icon=":material/gpp_maybe:",
-                )
+                with st.container(border=True):
+                    st.badge("HIGH · HOLD FOR REVIEW", icon=":material/gpp_maybe:", color="orange")
+                    st.markdown(f"**{sanitize_markdown_text(str(alert['title']), 180)}**")
+                    st.write(sanitize_markdown_text(str(alert["explanation"]), 320))
+                    st.caption("Suggested clinician/pharmacist action: " + sanitize_markdown_text(str(alert["recommended_action"]), 220))
             else:
                 st.warning(
                     f"{alert['explanation']}\n\nSuggested check: {alert['recommended_action']}",

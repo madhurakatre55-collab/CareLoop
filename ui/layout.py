@@ -490,5 +490,5 @@ def render_hero_and_disclaimer(lang: str = "en") -> None:
     <div id="careloop-dashboard" class="careloop-dashboard-anchor"></div>
     """)
     st.markdown(f"**{t('app_tagline', lang)}**")
-    st.warning(t("disclaimer_banner", lang), title="Prototype notice", icon=":material/health_and_safety:")
-    st.info("Privacy Notice: Session data is temporary. Use Delete My Data or Clear Session in Tools.", title="Privacy & Data Protection Notice", icon=":material/privacy_tip:")
+    st.warning("Prototype: CareLoop is not a medical device and does not replace clinical or emergency care. In an emergency, call 108 / 112 / 911.", title="CareLoop safety notice", icon=":material/health_and_safety:")
+    st.info("Privacy Notice: Session data is temporary. Use Delete My Data or Clear Session in Tools.", title="Data protection", icon=":material/privacy_tip:")

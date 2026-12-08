@@ -413,7 +413,10 @@ def render_patient_view(
     elif active_tab == "nav_symptoms":
         escalation = escalate_red_flags(patient, rules)
         st.subheader("Rule-based red flags", icon=":material/emergency:")
-        st.error(f"{escalation['tier']} — {escalation['reason']} Emergency help: {escalation['emergency_numbers']}.", title="Escalation guidance")
+        with st.container(border=True):
+            st.badge(escalation["tier"], icon=":material/emergency:", color="red" if escalation["tier"] == "Emergency now" else "orange")
+            st.markdown(sanitize_markdown_text(str(escalation["reason"]), 240))
+            st.caption("Emergency help: " + escalation["emergency_numbers"])
         _render_symptom_checkin(patient, lang, actor=actor)
 
         st.subheader("Check your understanding", icon=":material/quiz:")
