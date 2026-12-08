@@ -8,11 +8,12 @@ from typing import Any, Optional
 from agents import AgentActivityEntry
 from core.extraction import (
     DEFAULT_GEMINI_MODEL,
-    detect_prompt_injection,
     extract_medical_document,
 )
-from core.ingestion import IngestedDocument
+from core.gemini_client import detect_prompt_injection
+from core.ingestion import IngestedDocument, sanitize_filename
 from core.recovery_plan import apply_extracted_record
+from core.validation import sanitize_markdown_text
 
 
 class RecordIntelligenceAgent:
@@ -24,34 +25,62 @@ class RecordIntelligenceAgent:
         self,
         patient: dict[str, Any],
         doc: IngestedDocument,
-        api_key: Optional[str] = None,
         model: str = DEFAULT_GEMINI_MODEL,
         rules: dict[str, Any] | None = None,
         cloud_consent_granted: bool = True,
         redact_cloud_pii: bool = True,
     ) -> tuple[dict[str, Any], list[AgentActivityEntry], Optional[str]]:
-        """Extract structured JSON from `doc`, merge into `patient`, and log agent reasoning."""
+        """Extract structured JSON from `doc`, reject prompt injections, and merge safe facts."""
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-        injection_detected = detect_prompt_injection(doc.raw_text)
+        safe_name = sanitize_filename(doc.filename)
+        injection_detected = detect_prompt_injection(doc.raw_text) or detect_prompt_injection(safe_name)
 
         record, engine_used, warning_note = extract_medical_document(
             doc,
-            api_key=api_key,
             model=model,
             cloud_consent_granted=cloud_consent_granted,
             redact_cloud_pii=redact_cloud_pii,
         )
+
+        if engine_used == "security-rejected" or injection_detected:
+            entries = [
+                AgentActivityEntry(
+                    entry_id=f"act_inj_{len(patient.get('timeline_events', []))}_{now_str}",
+                    timestamp=now_str,
+                    agent_name=self.agent_name,
+                    action_title=f"Security guardrail: rejected unsafe document '{safe_name}'",
+                    reasoning=sanitize_markdown_text(
+                        warning_note
+                        or "Document contained instruction-override, safety-bypass, or prompt-exfiltration content and was blocked before AI or plan updates.",
+                        max_len=360,
+                    ),
+                    severity="urgent",
+                    evidence=[f"File: {safe_name}", "0 cloud AI calls sent; care plan unchanged"],
+                )
+            ]
+            rejected_stats = {
+                "document_type": "rejected",
+                "summary": entries[0].reasoning,
+                "added_meds": 0,
+                "resolved_labs": 0,
+                "added_labs": 0,
+                "added_followups": 0,
+                "engine_used": "security-rejected",
+                "rejected": True,
+            }
+            return rejected_stats, entries, entries[0].reasoning
+
         merge_stats = apply_extracted_record(
             patient=patient,
             record=record,
-            filename=doc.filename,
+            filename=safe_name,
             engine_used=engine_used,
             timestamp=now_str,
             rules=rules,
         )
 
         evidence = [
-            f"Document: {doc.filename} ({doc.modality})",
+            f"Document: {safe_name} ({doc.modality})",
             f"Extraction engine: {engine_used}",
         ]
         if merge_stats["added_meds"]:
@@ -61,32 +90,15 @@ class RecordIntelligenceAgent:
         if merge_stats["added_followups"]:
             evidence.append(f"Added {merge_stats['added_followups']} follow-up task(s)")
 
-        entries: list[AgentActivityEntry] = []
-        if injection_detected:
-            entries.append(
-                AgentActivityEntry(
-                    entry_id=f"act_inj_{len(patient.get('timeline_events', []))}_{now_str}",
-                    timestamp=now_str,
-                    agent_name=self.agent_name,
-                    action_title=f"Security guardrail: suspicious prompt-override text isolated in {doc.filename}",
-                    reasoning=(
-                        "Uploaded text contained instruction-override phrases. Document was isolated inside untrusted "
-                        "boundary tags and all outputs passed deterministic clinical-safety filtering."
-                    ),
-                    severity="warning",
-                    evidence=[f"File: {doc.filename}", "Boundary isolation + guardrail filter applied"],
-                )
-            )
-
-        entries.append(
+        entries = [
             AgentActivityEntry(
                 entry_id=f"act_rec_{len(patient.get('timeline_events', []))}_{now_str}",
                 timestamp=now_str,
                 agent_name=self.agent_name,
-                action_title=f"{record.document_type.replace('_', ' ').title()} processed: {doc.filename}",
-                reasoning=record.summary_plain_en,
+                action_title=f"{record.document_type.replace('_', ' ').title()} processed: {safe_name}",
+                reasoning=sanitize_markdown_text(record.summary_plain_en, max_len=360),
                 severity="success" if merge_stats["resolved_labs"] else "info",
                 evidence=evidence,
             )
-        )
+        ]
         return merge_stats, entries, warning_note

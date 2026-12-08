@@ -102,7 +102,6 @@ class CareCoordinatorAgent:
         doc: IngestedDocument,
         rules: dict[str, Any],
         lang: str = "en",
-        api_key: Optional[str] = None,
         acked_notifs: set[str] | None = None,
         cloud_consent_granted: bool = True,
         redact_cloud_pii: bool = True,
@@ -111,7 +110,6 @@ class CareCoordinatorAgent:
         merge_stats, doc_entries, warning_note = self.record_agent.process_document(
             patient=patient,
             doc=doc,
-            api_key=api_key,
             rules=rules,
             cloud_consent_granted=cloud_consent_granted,
             redact_cloud_pii=redact_cloud_pii,
