@@ -13,12 +13,18 @@ from agents.care_coordinator_agent import GuardianCycleResult
 from core.authz import ActorContext, authorize_action
 from core.handoff import (
     build_compact_handoff_payload,
+    build_export_handoff_json,
     format_handoff_markdown,
     generate_handoff_qr_bytes,
 )
 from core.language import t
 from core.timeline import build_longitudinal_timeline
-from core.validation import sanitize_markdown_text, sanitize_plain_text
+from core.validation import (
+    mask_person_initials,
+    mask_sensitive_identifiers,
+    sanitize_markdown_text,
+    sanitize_plain_text,
+)
 from ui.components import render_adherence_chart, render_risk_banner, render_timeline_section
 
 
@@ -156,21 +162,24 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
             st.markdown(f"- {sanitize_markdown_text(str(q), 300)}")
 
     st.subheader("Next-clinic QR handoff & export", icon=":material/qr_code_2:")
-    compact_json, share_link = build_compact_handoff_payload(brief)
+    compact_json, share_link = build_compact_handoff_payload(
+        brief,
+        session_id=str(st.session_state.get("session_id", "")),
+    )
     qr_bytes = generate_handoff_qr_bytes(compact_json)
     md_text = format_handoff_markdown(brief)
-    json_text = json.dumps(brief, indent=2, ensure_ascii=False)
+    json_text = build_export_handoff_json(brief)
 
     qr_col, export_col = st.columns([1, 1.6])
     with qr_col:
         st.image(
             qr_bytes,
-            caption="Scan at clinic intake for offline compact summary",
-            alt=f"QR code encoding compact CareLoop clinical handoff summary for {brief['patient_name']}",
+            caption="Session-bound QR (initials + risk + adherence only; expires in 30 min or session end)",
+            alt=f"QR code encoding minimum-necessary CareLoop intake summary for {mask_person_initials(str(brief['patient_name']))}",
             width=220,
         )
     with export_col:
-        st.markdown("**Opaque non-PHI handoff reference link:**")
+        st.markdown("**Opaque non-PHI handoff reference link (expires with session):**")
         st.code(share_link, language="text")
         with st.expander("Inspect compact QR payload JSON", on_change="rerun") as exp:
             if exp.open:
@@ -179,7 +188,7 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
             st.download_button(
                 "Download brief (.md)",
                 data=md_text,
-                file_name=f"{patient['patient_id']}_handoff_brief.md",
+                file_name="careloop_handoff_brief.md",
                 mime="text/markdown",
                 icon=":material/download:",
                 type="primary",
@@ -187,7 +196,7 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
             st.download_button(
                 "Download structured JSON",
                 data=json_text,
-                file_name=f"{patient['patient_id']}_handoff_brief.json",
+                file_name="careloop_handoff_brief.json",
                 mime="application/json",
                 icon=":material/data_object:",
             )

@@ -13,6 +13,8 @@ from core.authz import ActorContext, authorize_action
 from core.language import SYMPTOM_LABELS, symptom_label, t
 from core.timeline import build_longitudinal_timeline
 from core.validation import (
+    mask_emergency_contact_display,
+    mask_sensitive_identifiers,
     sanitize_markdown_text,
     sanitize_plain_text,
     validate_bp,
@@ -42,8 +44,16 @@ def render_caregiver_view(
         authorize_action(actor, patient, "view_care_tasks")
 
     cg_name = patient.get("care_circle", {}).get("caregiver_name", "Family Caregiver")
+    cg_chan = patient.get("care_circle", {}).get("caregiver_phone_label", "")
+    ec_name = patient.get("care_circle", {}).get("emergency_contact_name", "")
     st.header(f":material/family_restroom: {t('role_caregiver', lang)} — {cg_name}", anchor=False)
-    st.caption(f"Supporting recovery for **{patient['name']}** · {patient.get('hospital_name', '')}")
+    ec_note = (
+        f" · Emergency contact: {mask_emergency_contact_display(ec_name, patient.get('care_circle', {}).get('emergency_contact_relationship', ''), patient.get('care_circle', {}).get('emergency_contact_channel', ''))}"
+        if ec_name
+        else ""
+    )
+    chan_note = f" · {mask_sensitive_identifiers(sanitize_plain_text(cg_chan, 60))}" if cg_chan else ""
+    st.caption(f"Supporting recovery for **{patient['name']}** · {patient.get('hospital_name', '')}{chan_note}{ec_note}")
 
     render_risk_banner(cycle.sentinel.triage, lang=lang)
 
@@ -105,7 +115,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext |
                 f"{sanitize_markdown_text(str(med.get('clinical_regimen', '')), 160)}"
             )
             if dose.get("note"):
-                st.caption(f"Last note: {sanitize_plain_text(dose['note'], 200)}")
+                st.caption(f"Last note: {mask_sensitive_identifiers(sanitize_plain_text(dose['note'], 200))}")
 
             with st.container(horizontal=True):
                 if st.button(

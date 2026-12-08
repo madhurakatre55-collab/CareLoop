@@ -13,6 +13,7 @@ import streamlit as st
 
 from core.authz import is_strict_auth_mode
 from core.gemini_client import validate_startup_api_key
+from core.handoff import revoke_session_handoff_tokens
 from core.ingestion import load_demo_patients, load_safety_rules
 from core.language import SUPPORTED_LANGUAGES, t
 from core.storage import (
@@ -25,6 +26,47 @@ from core.storage import (
 UI_DIR = Path(__file__).resolve().parent
 STYLES_PATH = UI_DIR / "styles.css"
 LOGO_PATH = UI_DIR / "logo.svg"
+
+
+PRIVACY_POLICY_TEXT = """
+**CareLoop Privacy Policy & Data Handling Notice**
+
+1. **What Data Is Processed:** Hospital discharge notes, prescriptions, lab summaries, home vitals, symptom logs, medication adherence taps, and clinician questions entered or loaded for demonstration.
+2. **Why It Is Processed:** Solely to organize recovery schedules in plain language, surface safety/allergy warnings, detect care gaps, and generate a doctor-ready summary. CareLoop is not a medical device and does not diagnose or prescribe.
+3. **Retention & Ephemeral Storage:** Uploaded files and patient state are held in **volatile session memory only** and are **never permanently saved to disk or Git by default** (unless `CARELOOP_ENABLE_LOCAL_PERSISTENCE=true` is explicitly configured with Fernet encryption outside the codebase). Temporary upload buffers are deleted automatically when discarded or when the session ends.
+4. **Cloud AI & Minimization:** Cloud Gemini extraction (`store=False`, zero server retention) runs **only when you explicitly grant consent**, with phone numbers, emails, and government IDs masked beforehand (`redact_cloud_pii=true`). Logs record only non-identifying upload metadata (`internal_id`, file type, size, outcome).
+5. **QR Handoff Expiry:** QR clinic handoff tokens contain only minimal non-PHI summary indicators (patient initials, age/sex, risk level, adherence %, and counts), never raw documents or full identifiers, and expire automatically after 30 minutes or immediately upon session deletion.
+6. **How to Delete Your Data:** Click **Delete My Data** in the sidebar to wipe all uploaded documents, extracted JSON, timelines, recovery plans, adherence logs, symptoms, notifications, doctor handoffs, QR tokens, and session state. Click **Clear Session** to reset transient session buffers and revoke active session tokens.
+""".strip()
+
+
+def _build_cleared_patient_profile() -> dict[str, Any]:
+    """Return an empty, non-identifying placeholder patient record after full user data deletion."""
+    return {
+        "patient_id": "cleared_session",
+        "name": "Cleared Session",
+        "age": None,
+        "sex": "—",
+        "discharge_date": "—",
+        "hospital_name": "No active record",
+        "primary_condition_plain": "All health records, uploaded files, timelines, adherence logs, symptoms, and doctor handoffs were deleted.",
+        "primary_condition_clinical": "No clinical data stored — user triggered Delete My Data.",
+        "allergies": [],
+        "medications": [],
+        "dose_schedule": [],
+        "adherence_history": [],
+        "symptom_logs": [],
+        "vitals_logs": [],
+        "lab_orders": [],
+        "followups": [],
+        "pending_extraction_confirmations": [],
+        "diet_and_lifestyle": {},
+        "warning_signs": {},
+        "doctor_questions": [],
+        "clinician_drafts": [],
+        "timeline_events": [],
+        "care_circle": {},
+    }
 
 
 def _load_styles_css() -> str:
@@ -85,31 +127,53 @@ def persist_optional_local_state() -> None:
         pass
 
 
-def reset_demo_state() -> None:
-    """Reset patient records, notifications, upload quota, and activity entries back to clean demo data."""
-    patients = load_demo_patients()
-    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+def _clear_volatile_session_keys(*, rotate_session: bool = False) -> None:
+    """Shared cleanup helper revoking QR tokens, deleting runtime .enc state, and clearing volatile keys."""
+    old_sid = st.session_state.get("session_id", "")
+    if old_sid:
+        revoke_session_handoff_tokens(old_sid)
+        delete_encrypted_session_state(old_sid)
+    if rotate_session:
+        st.session_state["session_id"] = f"s_{secrets.token_hex(12)}"
+        st.session_state["state_fernet_key"] = resolve_fernet_key()
+        st.session_state["cloud_ai_consent"] = False
     st.session_state["session_uploaded_bytes"] = 0
     st.session_state["failed_extraction_recovery"] = None
     st.session_state["last_extraction_debug"] = None
+    st.session_state["last_ingest_summary"] = None
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
-    if "session_id" in st.session_state:
-        delete_encrypted_session_state(st.session_state["session_id"])
+
+
+def reset_demo_state() -> None:
+    """Reset patient records, notifications, upload quota, and activity entries back to clean demo data."""
+    _clear_volatile_session_keys(rotate_session=False)
+    patients = load_demo_patients()
+    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+    st.session_state["active_patient_id"] = "pat_ramesh_01"
+    st.session_state["pending_toast"] = "Demo profiles restored."
+
+
+def clear_session_data() -> None:
+    """Clear active uploads, consents, debug JSON, QR tokens, encrypted files, and rotate session ID."""
+    _clear_volatile_session_keys(rotate_session=True)
+    patients = load_demo_patients()
+    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+    st.session_state["active_patient_id"] = "pat_ramesh_01"
+    st.session_state["pending_toast"] = "Session buffers, consents, and QR links cleared."
+
+
+def delete_my_data() -> None:
+    """Wipe uploaded docs, extracted JSON, timelines, plans, adherence, symptoms, alerts, handoffs, and session."""
+    _clear_volatile_session_keys(rotate_session=True)
+    st.session_state["patients_by_id"] = {"cleared_session": _build_cleared_patient_profile()}
+    st.session_state["active_patient_id"] = "cleared_session"
+    st.session_state["pending_toast"] = "All personal data, uploads, logs, handoffs, and session state deleted."
 
 
 def erase_all_session_data() -> None:
-    """Clear uploaded session data, quotas, consents, notifications, and encrypted files."""
-    if "session_id" in st.session_state:
-        delete_encrypted_session_state(st.session_state["session_id"])
-    st.session_state["cloud_ai_consent"] = False
-    st.session_state["session_uploaded_bytes"] = 0
-    st.session_state["failed_extraction_recovery"] = None
-    st.session_state["last_extraction_debug"] = None
-    st.session_state["acked_notifs"] = set()
-    st.session_state["extra_activity_entries"] = []
-    patients = load_demo_patients()
-    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+    """Backwards-compatible alias calling clear_session_data()."""
+    clear_session_data()
 
 
 def apply_accessibility_theme() -> None:
@@ -204,10 +268,16 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         )
 
         patient_ids = list(patients_map.keys())
+        if st.session_state.get("active_patient_id") not in patients_map and patient_ids:
+            st.session_state["active_patient_id"] = patient_ids[0]
         selected_pid = st.selectbox(
             t("sidebar_patient_select", lang),
             options=patient_ids,
-            format_func=lambda pid: f"{patients_map[pid]['name']} ({patients_map[pid]['age']}Y)",
+            format_func=lambda pid: (
+                f"{patients_map[pid]['name']} ({patients_map[pid]['age']}Y)"
+                if patients_map[pid].get("age") is not None
+                else str(patients_map[pid].get("name", pid))
+            ),
             key="active_patient_id",
             disabled=strict_mode,
         )
@@ -226,16 +296,35 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         st.toggle(t("voice_mode_label", lang), key="voice_enabled")
         st.toggle("Show landing overview", key="show_landing_overview")
 
-        with st.container(horizontal=True):
-            if st.button(t("reset_demo_btn", lang), icon=":material/restart_alt:", width="stretch"):
-                reset_demo_state()
-                st.toast("Demo data reset.")
-                st.rerun()
+        pending_toast = st.session_state.pop("pending_toast", None)
+        if pending_toast:
+            st.toast(pending_toast)
 
-        if st.button("Erase session & uploads", icon=":material/delete_sweep:", width="stretch"):
-            erase_all_session_data()
-            st.toast("Session uploads and keys erased.")
-            st.rerun()
+        with st.container(horizontal=True):
+            st.button(
+                t("reset_demo_btn", lang),
+                key="sidebar_reset_demo_btn",
+                icon=":material/restart_alt:",
+                width="stretch",
+                on_click=reset_demo_state,
+            )
+
+            st.button(
+                "Clear Session",
+                key="sidebar_clear_session_btn",
+                icon=":material/cleaning_services:",
+                width="stretch",
+                on_click=clear_session_data,
+            )
+
+        st.button(
+            "Delete My Data",
+            key="sidebar_delete_data_btn",
+            icon=":material/delete_forever:",
+            type="primary",
+            width="stretch",
+            on_click=delete_my_data,
+        )
 
         st.caption(
             "RBAC enforced per care-circle actor (`core/authz.py`). Set `CARELOOP_AUTH_MODE=strict` for production locking."
@@ -246,7 +335,7 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
 
 
 def render_hero_and_disclaimer(lang: str = "en") -> None:
-    """Display title, non-medical-device disclaimer, startup API key status, and landing hero."""
+    """Display title, non-medical-device disclaimer, startup API key status, privacy notice, and hero."""
     key_ready, startup_msg = validate_startup_api_key()
     with st.container(horizontal=True, vertical_alignment="center"):
         st.title(t("app_title", lang), anchor=False)
@@ -262,6 +351,15 @@ def render_hero_and_disclaimer(lang: str = "en") -> None:
         title="Important safety & prototype notice",
         icon=":material/health_and_safety:",
     )
+    st.info(
+        t("privacy_notice_short", lang),
+        title="Privacy & Data Protection Notice",
+        icon=":material/privacy_tip:",
+    )
+    privacy_exp = st.expander("Privacy Policy & Data Controls", icon=":material/policy:", on_change="rerun")
+    if privacy_exp.open:
+        with privacy_exp:
+            st.markdown(PRIVACY_POLICY_TEXT)
 
     if st.session_state.get("show_landing_overview", True):
         with st.container(border=True, key="careloop_hero"):

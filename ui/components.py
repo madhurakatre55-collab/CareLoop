@@ -12,7 +12,11 @@ from core.care_gaps import CareGap
 from core.language import t
 from core.notifications import NotificationItem
 from core.triage import TriageResult
-from core.validation import sanitize_markdown_text, sanitize_plain_text
+from core.validation import (
+    mask_sensitive_identifiers,
+    sanitize_markdown_text,
+    sanitize_plain_text,
+)
 
 # Streamlit CCv2 Voice Read-Aloud Component (replaces legacy HTML iframe embeds)
 _VOICE_HTML = """
@@ -134,7 +138,7 @@ def render_voice_reader(
     key: str = "voice_reader",
 ) -> None:
     """Render an accessible browser speech synthesis control using Streamlit CCv2."""
-    safe_spoken = sanitize_plain_text(spoken_text, max_len=1000)
+    safe_spoken = mask_sensitive_identifiers(sanitize_plain_text(spoken_text, max_len=1000))
     _VOICE_COMPONENT(
         data={
             "text": safe_spoken,
@@ -191,10 +195,10 @@ def render_activity_feed(feed: list[AgentActivityEntry], lang: str = "en") -> No
             with st.container(horizontal=True, vertical_alignment="center"):
                 st.badge(f"{label} · {sanitize_plain_text(entry.agent_name, 60)}", icon=icon, color=color)
                 st.caption(sanitize_plain_text(entry.timestamp, 40))
-            st.markdown(f"**{sanitize_markdown_text(entry.action_title, 220)}**")
-            st.write(sanitize_markdown_text(entry.reasoning, 400))
+            st.markdown(f"**{mask_sensitive_identifiers(sanitize_markdown_text(entry.action_title, 220))}**")
+            st.write(mask_sensitive_identifiers(sanitize_markdown_text(entry.reasoning, 400)))
             if entry.evidence:
-                safe_ev = [sanitize_markdown_text(str(item), 180) for item in entry.evidence]
+                safe_ev = [mask_sensitive_identifiers(sanitize_markdown_text(str(item), 180)) for item in entry.evidence]
                 st.caption("Evidence: " + " | ".join(safe_ev))
 
 
@@ -244,9 +248,11 @@ def render_notification_center(
                 if notif.acknowledged:
                     st.badge("Acknowledged", icon=":material/done:", color="green")
                 st.caption(notif.created_at)
-            st.markdown(f"**{notif.title}**")
-            st.write(notif.message)
-            st.caption(f"Trigger reason: {notif.reason} · {notif.channel_note}")
+            st.markdown(f"**{mask_sensitive_identifiers(sanitize_markdown_text(notif.title, 180))}**")
+            st.write(mask_sensitive_identifiers(sanitize_markdown_text(notif.message, 320)))
+            st.caption(
+                f"Trigger reason: {mask_sensitive_identifiers(sanitize_plain_text(notif.reason, 220))} · {notif.channel_note}"
+            )
             if not notif.acknowledged:
                 if st.button(
                     "Acknowledge alert",
@@ -264,8 +270,16 @@ def render_timeline_section(timeline_events: list[dict[str, Any]], lang: str = "
         st.caption("No recovery timeline events logged yet.")
         return
 
-    df = pd.DataFrame(timeline_events)
-    df = df[["timestamp", "category", "title", "detail"]]
+    masked_rows = [
+        {
+            "timestamp": ev.get("timestamp", ""),
+            "category": ev.get("category", ""),
+            "title": mask_sensitive_identifiers(sanitize_plain_text(str(ev.get("title", "")), 160)),
+            "detail": mask_sensitive_identifiers(sanitize_plain_text(str(ev.get("detail", "")), 300)),
+        }
+        for ev in timeline_events
+    ]
+    df = pd.DataFrame(masked_rows)
     st.dataframe(
         df,
         alt="Chronological longitudinal recovery timeline of discharge, documents, doses, and symptoms",

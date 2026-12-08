@@ -49,6 +49,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "hi": "AI सत्यापन सूचना: स्वचालित दस्तावेज़ निष्कर्षण में त्रुटियाँ या छूटी हुई जानकारी हो सकती है। किसी भी कदम से पहले मूल अस्पताल रिकॉर्ड या डॉक्टर/फार्मासिस्ट से दवाइयों, खुराक, एलर्जी और तारीखों की पुष्टि अवश्य करें।",
         "mr": "AI पडताळणी सूचना: स्वयंचलित दस्तऐवज विश्लेषणात चुका किंवा उणीवा असू शकतात. कोणतीही कृती करण्यापूर्वी मूळ रुग्णालय कागदपत्रे किंवा डॉक्टर/फार्मासिस्टकडून औषधे, मात्रा, ॲलर्जी आणि तारखांची खात्री करा.",
     },
+    "privacy_notice_short": {
+        "en": "Privacy Notice: CareLoop processes your recovery plan, symptom notes, and uploaded files temporarily in volatile memory to guide home care. Files are not permanently saved by default, optional Gemini AI parsing runs only with consent (store=False), and sensitive identifiers are masked. Click 'Delete My Data' or 'Clear Session' in the sidebar at any time to erase everything.",
+        "hi": "गोपनीयता सूचना: CareLoop घर पर देखभाल के लिए आपके रिकवरी प्लान, लक्षण और अपलोड की गई फ़ाइलों को केवल अस्थायी सत्र मेमोरी में संसाधित करता है। फ़ाइलें स्थायी रूप से सहेजी नहीं जातीं। साइडबार में 'Delete My Data' या 'Clear Session' से सब कुछ तुरंत हटाया जा सकता है।",
+        "mr": "गोपनीयता सूचना: CareLoop घरी काळजीसाठी तुमचा रिकव्हरी प्लॅन, लक्षणे आणि अपलोड केलेल्या फाइल्स केवळ तात्पुरत्या सेशन मेमरीमध्ये वापरते. फाइल्स कायमस्वरूपी साठवल्या जात नाहीत. साइडबारमधील 'Delete My Data' किंवा 'Clear Session' वापरून सर्व डेटा त्वरित हटवता येतो.",
+    },
     "closed_loop_title": {
         "en": "Closed-loop recovery workflow",
         "hi": "क्लोज्ड-लूप रिकवरी प्रक्रिया",

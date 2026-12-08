@@ -21,7 +21,12 @@ from core.ingestion import (
 from core.language import SYMPTOM_LABELS, pick_localized, symptom_label, t
 from core.recovery_plan import confirm_staged_extraction_item
 from core.timeline import build_longitudinal_timeline
-from core.validation import sanitize_markdown_text, sanitize_plain_text
+from core.validation import (
+    mask_emergency_contact_display,
+    mask_sensitive_identifiers,
+    sanitize_markdown_text,
+    sanitize_plain_text,
+)
 from ui.components import render_risk_banner, render_timeline_section, render_voice_reader
 
 
@@ -47,8 +52,16 @@ def _render_pending_confirmations(
             low_conf = bool(item.get("low_confidence", False))
             conf_pct = int(float(item.get("confidence", 0.0)) * 100)
             cat_label = sanitize_plain_text(str(item.get("category", "")).replace("_", " ").title(), 40)
-            label = sanitize_markdown_text(str(item.get("label", "")), 140)
-            detail = sanitize_markdown_text(str(item.get("detail", "")), 280)
+            label = mask_sensitive_identifiers(sanitize_markdown_text(str(item.get("label", "")), 140))
+            if item.get("category") == "emergency_contact":
+                ec = item.get("payload", {}).get("emergency_contact", {})
+                detail = mask_emergency_contact_display(
+                    str(ec.get("name", "")),
+                    str(ec.get("relationship", "")),
+                    str(ec.get("contact_channel", "")),
+                )
+            else:
+                detail = mask_sensitive_identifiers(sanitize_markdown_text(str(item.get("detail", "")), 280))
 
             with st.container(border=True, key=f"{key_prefix}_conf_card_{item_id}"):
                 with st.container(horizontal=True, vertical_alignment="center"):
@@ -446,7 +459,7 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
     with st.container(border=True, key="pat_questions_card"):
         st.subheader(t("questions_heading", lang), icon=":material/help_center:")
         for q in patient.get("doctor_questions", []):
-            st.markdown(f"- {sanitize_plain_text(q, 300)}")
+            st.markdown(f"- {mask_sensitive_identifiers(sanitize_plain_text(q, 300))}")
         with st.form("pat_add_question_form", border=False):
             new_q = st.text_input(
                 t("questions_heading", lang),
@@ -536,5 +549,6 @@ def _render_symptom_checkin(patient: dict[str, Any], lang: str, actor: ActorCont
         st.markdown("**Recent symptom log:**")
         for sym in reversed(patient["symptom_logs"][-5:]):
             st.caption(
-                f"• {sym['timestamp']} — **{sym['label']}** ({sym['severity']}) — {sanitize_plain_text(sym.get('notes', ''), 200)}"
+                f"• {sym['timestamp']} — **{sym['label']}** ({sym['severity']}) — "
+                f"{mask_sensitive_identifiers(sanitize_plain_text(sym.get('notes', ''), 200))}"
             )
