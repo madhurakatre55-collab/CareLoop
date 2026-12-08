@@ -50,6 +50,9 @@ from core.validation import (
     sanitize_plain_text,
 )
 from ui.components import render_risk_banner, render_timeline_section, render_voice_reader
+from core.red_flags import escalate_red_flags
+from core.roadmap import build_ics_calendar, build_refill_review, build_readmission_snapshot, build_audit_text
+from core.teach_back import evaluate_teach_back_answers, get_teach_back_questions
 
 
 def _render_pending_confirmations(
@@ -387,12 +390,18 @@ def render_patient_view(
     render_risk_banner(cycle.sentinel.triage, lang=lang)
 
     # Category tabs behave as separate views: no long in-page panel stacking.
-    sub_options = ["nav_overview", "nav_symptoms", "nav_documents", "nav_timeline", "nav_voice"]
+    sub_options = ["nav_overview", "nav_symptoms", "nav_documents", "nav_timeline", "nav_calendar", "nav_refills", "nav_snapshot", "nav_audit", "nav_voice"]
     selected_tab = st.segmented_control(
         "Patient sections",
         options=sub_options,
         default="nav_overview",
-        format_func=lambda k: "Voice" if k == "nav_voice" else t(k, lang),
+        format_func=lambda k: {
+            "nav_calendar": "Calendar",
+            "nav_refills": "Refills",
+            "nav_snapshot": "Snapshot",
+            "nav_audit": "Audit",
+            "nav_voice": "Voice",
+        }.get(k, t(k, lang)),
         label_visibility="collapsed",
         key=f"pat_subnav_{patient['patient_id']}",
     )
@@ -402,9 +411,54 @@ def render_patient_view(
         _render_todays_plan(patient, lang, actor=actor)
         _render_patient_sharing_and_handoff(patient, cycle.handoff_brief, lang, actor=actor)
     elif active_tab == "nav_symptoms":
+        escalation = escalate_red_flags(patient, rules)
+        st.subheader("Rule-based red flags", icon=":material/emergency:")
+        st.error(f"{escalation['tier']} — {escalation['reason']} Emergency help: {escalation['emergency_numbers']}.", title="Escalation guidance")
         _render_symptom_checkin(patient, lang, actor=actor)
+
+        st.subheader("Check your understanding", icon=":material/quiz:")
+        with st.form("teach_back_form", border=True):
+            answers: dict[str, str] = {}
+            for index, question in enumerate(get_teach_back_questions()):
+                answers[str(index)] = st.text_input(question, key=f"teach_back_answer_{index}")
+            submitted = st.form_submit_button("Check answers", type="primary")
+        if submitted:
+            missed = evaluate_teach_back_answers(patient, answers)
+            st.session_state["careloop_teach_back_missing"] = missed
+            if missed:
+                st.warning("Review these points: " + " | ".join(missed), title="Answers to review")
+            else:
+                st.success("All three check questions were answered with matching information.")
     elif active_tab == "nav_documents":
         render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="pat", actor=actor)
+    elif active_tab == "nav_calendar":
+        st.subheader("Appointments", icon=":material/calendar_month:")
+        for followup in patient.get("followups", []):
+            status = "Booked" if followup.get("booked") else "Needs booking"
+            st.markdown(f"**{sanitize_markdown_text(str(followup.get('specialty', 'Follow-up')), 120)}**")
+            st.caption(f"{followup.get('due_date', 'Date not set')} · {status}")
+        st.download_button("Download appointment calendar", build_ics_calendar(patient), file_name="careloop-recovery.ics", mime="text/calendar", icon=":material/download:")
+    elif active_tab == "nav_refills":
+        st.subheader("Refill review", icon=":material/medication:")
+        st.caption("This review list does not place orders or change doses. Confirm every refill with the pharmacist or prescriber.")
+        for item in build_refill_review(patient):
+            checked = st.checkbox(item["name"] + " — " + item["regimen"], key=f"refill_{item['med_id']}")
+            if checked:
+                st.caption("Added to this session’s pharmacy review list.")
+    elif active_tab == "nav_snapshot":
+        snapshot = build_readmission_snapshot(patient, cycle)
+        st.subheader("Recovery snapshot", icon=":material/monitoring:")
+        st.caption(snapshot["disclaimer"])
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Risk tier", snapshot["risk_level"].title())
+        c2.metric("Adherence", f"{snapshot['adherence_pct']:.0f}%")
+        c3.metric("Open care gaps", snapshot["open_care_gaps"])
+        c4.metric("Unbooked follow-ups", snapshot["unbooked_followups"])
+    elif active_tab == "nav_audit":
+        st.subheader("Session audit trail", icon=":material/history:")
+        audit_text = build_audit_text(patient)
+        st.text(audit_text)
+        st.download_button("Download audit text", audit_text, file_name="careloop-audit.txt", mime="text/plain", icon=":material/download:")
     # Voice playback is isolated from the recovery overview as its own category page.
     elif active_tab == "nav_voice":
         st.subheader(t("voice_mode_label", lang), icon=":material/record_voice_over:")

@@ -609,7 +609,7 @@ def test_sec_12_13_dependencies_and_streamlit_config_hardened() -> None:
     assert cfg["server"]["maxUploadSize"] == 10
     assert cfg["server"]["enableXsrfProtection"] is True
     assert cfg["server"]["enableCORS"] is True
-    assert cfg["server"]["enableStaticServing"] is False
+    assert cfg["server"]["enableStaticServing"] is True  # PWA manifest and service worker assets
     assert cfg["client"]["showErrorDetails"] == "none"
     assert cfg["client"]["toolbarMode"] == "minimal"
 

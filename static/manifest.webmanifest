@@ -1,0 +1,10 @@
+{
+  "name": "CareLoop Recovery Guardian",
+  "short_name": "CareLoop",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7FBFF",
+  "theme_color": "#2477B7",
+  "description": "Rule-based recovery coordination for patients and care teams.",
+  "icons": []
+}

@@ -6,7 +6,12 @@
 
 ## Core Problem Statement
 
-**After hospital discharge, patients and caregivers must understand fragmented medical records, complex prescriptions, and medical instructions without a reliable way to ensure that care is safely followed at home. Missed medicines, misunderstood instructions, delayed follow-ups, and unrecognized warning signs can lead to preventable complications and readmissions.**
+**After hospital discharge, fragmented records, complex medicines, and unclear instructions can make safe recovery difficult. Missed doses and unrecognized warning signs may lead to preventable complications.**
+
+### Who is affected
+- An elderly patient managing recovery alone
+- A remote caregiver coordinating care from a distance
+- A rural clinician without complete patient records
 
 **CareLoop turns discharge chaos into a guided, safe, and accountable recovery journey.**
 

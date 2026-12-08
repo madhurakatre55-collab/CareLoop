@@ -32,6 +32,8 @@ from core.validation import (
     sanitize_plain_text,
 )
 from ui.components import render_adherence_chart, render_risk_banner, render_timeline_section
+from core.pre_visit import generate_pre_visit_questions
+from core.roadmap import build_readmission_snapshot
 
 
 def render_doctor_view(
@@ -67,6 +69,7 @@ def render_doctor_view(
     tab_labels = {
         "handoff": t("doctor_handoff_heading", lang),
         "drafts": "AI review drafts",
+        "snapshot": "Readmission snapshot",
         "timeline": "Adherence & timeline",
     }
     active_tab = st.segmented_control(
@@ -79,9 +82,22 @@ def render_doctor_view(
     ) or "handoff"
 
     if active_tab == "handoff":
+        questions = generate_pre_visit_questions(patient, brief.get("safety_alerts", []), cycle.sentinel.care_gaps)
+        if questions:
+            st.subheader("Questions for the next visit", icon=":material/help:")
+            for question in questions:
+                st.markdown(f"- {sanitize_markdown_text(question, 240)}")
         _render_handoff_brief(patient, brief, actor=actor)
     elif active_tab == "drafts":
         _render_review_drafts(patient, actor=actor)
+    elif active_tab == "snapshot":
+        snapshot = build_readmission_snapshot(patient, cycle)
+        st.subheader("Transparent recovery snapshot", icon=":material/monitoring:")
+        st.info(snapshot["disclaimer"], icon=":material/info:")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Risk tier", snapshot["risk_level"].title())
+        c2.metric("Adherence", f"{snapshot['adherence_pct']:.0f}%")
+        c3.metric("Safety alerts / care gaps", f"{snapshot['safety_alerts']} / {snapshot['open_care_gaps']}")
     else:
         st.subheader("Adherence trajectory", icon=":material/analytics:")
         render_adherence_chart(patient, key_suffix="doctor")

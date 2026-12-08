@@ -479,7 +479,16 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
 def render_hero_and_disclaimer(lang: str = "en") -> None:
     """Render a compact workspace heading and essential safety notice."""
 
-    st.html('<div id="careloop-dashboard" class="careloop-dashboard-anchor"></div>')
+    st.html("""
+    <link rel="manifest" href="/app/static/manifest.webmanifest">
+    <meta name="theme-color" content="#2477B7">
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/app/static/sw.js').catch(() => {});
+      }
+    </script>
+    <div id="careloop-dashboard" class="careloop-dashboard-anchor"></div>
+    """)
     st.markdown(f"**{t('app_tagline', lang)}**")
     st.warning(t("disclaimer_banner", lang), title="Prototype notice", icon=":material/health_and_safety:")
     st.info("Privacy Notice: Session data is temporary. Use Delete My Data or Clear Session in Tools.", title="Privacy & Data Protection Notice", icon=":material/privacy_tip:")

@@ -13,7 +13,7 @@ headless = true
 maxUploadSize = 10
 enableXsrfProtection = true
 enableCORS = true
-enableStaticServing = false
+enableStaticServing = true
 runOnSave = false
 
 [client]
