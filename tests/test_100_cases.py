@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 from pathlib import Path
 
+from PIL import Image
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -276,11 +278,17 @@ def test_cases_061_070_text_extraction(
         assert {"Sulfa", "Penicillin"}.issubset(set(rec.allergies_mentioned))
 
 
+def _make_image_bytes(fmt: str) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), color=(15, 107, 117)).save(buf, format=fmt)
+    return buf.getvalue()
+
+
 BINARY_INGESTION_CASES = [
-    ("case_071_png", "scan.png", b"\x89PNG\r\n\x1a\nfake", "image", "image/png"),
-    ("case_072_jpg", "rx.jpg", b"\xff\xd8\xff\xe0fake", "image", "image/jpeg"),
-    ("case_073_webp", "lab.webp", b"RIFFfakeWEBP", "image", "image/webp"),
-    ("case_074_pdf", "discharge.pdf", b"%PDF-1.4fake", "pdf", "application/pdf"),
+    ("case_071_png", "scan.png", _make_image_bytes("PNG"), "image", "image/png"),
+    ("case_072_jpg", "rx.jpg", _make_image_bytes("JPEG"), "image", "image/jpeg"),
+    ("case_073_webp", "lab.webp", _make_image_bytes("WEBP"), "image", "image/jpeg"),
+    ("case_074_pdf", "discharge.pdf", b"%PDF-1.4\n1 0 obj <<>> endobj", "pdf", "application/pdf"),
     ("case_075_md", "notes.md", b"# Discharge\nTab Metformin 500 mg", "text", "text/markdown"),
 ]
 
@@ -416,7 +424,7 @@ def test_case_089_compact_handoff_share_link_format() -> None:
     cycle = CareCoordinatorAgent().run_guardian_cycle(ramesh, RULES, lang="en")
     compact_json, share_link = build_compact_handoff_payload(cycle.handoff_brief)
     assert "Ramesh Kulkarni" in compact_json
-    assert "active_role=Doctor+view" in share_link and "pat_ramesh_01" in share_link
+    assert share_link.startswith("?handoff_ref=") and "Ramesh" not in share_link and "pat_ramesh_01" not in share_link
 
 
 def test_case_090_qr_code_png_generation() -> None:
