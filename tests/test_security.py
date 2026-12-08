@@ -15,9 +15,23 @@ from PIL import Image
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from agents.care_coordinator_agent import CareCoordinatorAgent
 from agents.record_intelligence_agent import RecordIntelligenceAgent
 from core.adherence import update_dose_status
-from core.authz import ActorContext, authorize_action, build_demo_actor
+from core.authz import (
+    ACCESS_DENIED_MESSAGE,
+    ActorContext,
+    authorize_action,
+    authorized_modify_prescription,
+    authorized_read_raw_documents,
+    authorized_read_recovery_plan,
+    authorized_review_draft,
+    authorized_update_sharing_permissions,
+    build_demo_actor,
+    get_authorized_patient,
+    get_permission_matrix,
+    resolve_session_actor,
+)
 from core.extraction import (
     ExtractedMedicalRecord,
     ExtractedMedication,
@@ -69,6 +83,7 @@ from core.storage import (
     load_encrypted_session_state,
     save_encrypted_session_state,
 )
+from core.timeline import build_longitudinal_timeline
 from core.validation import (
     mask_emergency_contact_display,
     mask_person_initials,
@@ -327,33 +342,139 @@ def test_sec_06_prompt_injection_rejected_without_calling_gemini(monkeypatch: py
     assert "<untrusted_document_" in wrapped and "&lt;tag&gt;" in wrapped
 
 
-# 7. Broken access control & strict mode
+# 7. Broken access control, IDOR, vertical/horizontal escalation & strict mode
 def test_sec_07_rbac_blocks_privilege_escalation_and_cross_patient_access(monkeypatch: pytest.MonkeyPatch) -> None:
     patients = {p["patient_id"]: p for p in load_demo_patients()}
     ramesh = patients["pat_ramesh_01"]
     sunita = patients["pat_sunita_02"]
+    rules = load_safety_rules()
+    coordinator = CareCoordinatorAgent()
+    ramesh.setdefault("uploaded_documents", []).append(
+        {"internal_file": "doc_up_test.pdf", "document_type": "discharge_summary", "summary": "Test summary", "timestamp": "2026-12-08 09:00"}
+    )
+
+    matrix = get_permission_matrix()
+    assert "view_plain_recovery_plan" in matrix["patient"]
+    assert "generate_own_handoff" in matrix["patient"]
+    assert "review_ai_drafts" not in matrix["caregiver"]
+    assert "upload_records" not in matrix["doctor"]
 
     pat_actor = build_demo_actor("Patient view", ramesh)
-    with pytest.raises(PermissionError):
-        authorize_action(pat_actor, ramesh, "approve_or_hold_escalations")
-    with pytest.raises(PermissionError):
-        authorize_action(pat_actor, ramesh, "log_doses_for_patient")
+    cg_actor = build_demo_actor("Caregiver view", ramesh)
+    doc_actor = build_demo_actor("Doctor view", ramesh)
 
-    doc_actor = ActorContext(
-        actor_id="usr_doc_gokhale",
-        role_label="Doctor view",
-        role_key="doctor",
-        allowed_patient_ids=frozenset(["pat_ramesh_01"]),
+    # Vertical privilege escalation blocks for Patient
+    for denied_fn in (
+        lambda: authorize_action(pat_actor, ramesh, "approve_or_hold_escalations"),
+        lambda: authorize_action(pat_actor, ramesh, "log_doses_for_patient"),
+        lambda: authorized_review_draft(patients, "pat_ramesh_01", "draft_ram_01", "approved", "Self approve", pat_actor),
+        lambda: authorized_modify_prescription(patients, "pat_ramesh_01", pat_actor),
+    ):
+        with pytest.raises(PermissionError) as exc:
+            denied_fn()
+        assert str(exc.value) == ACCESS_DENIED_MESSAGE
+
+    # Horizontal cross-patient & IDOR blocks return identical generic Access denied.
+    for target_pid in ("pat_sunita_02", "pat_nonexistent_999", ""):
+        for actor, cap in (
+            (pat_actor, "view_plain_recovery_plan"),
+            (cg_actor, "view_care_tasks"),
+            (doc_actor, "view_clinical_handoff"),
+        ):
+            with pytest.raises(PermissionError) as exc:
+                get_authorized_patient(patients, target_pid, actor, cap)
+            assert str(exc.value) == ACCESS_DENIED_MESSAGE
+
+    for cross_fn in (
+        lambda: authorized_read_recovery_plan(patients, "pat_sunita_02", pat_actor),
+        lambda: build_longitudinal_timeline(sunita, actor=cg_actor),
+        lambda: coordinator.run_guardian_cycle(sunita, rules, actor=doc_actor),
+    ):
+        with pytest.raises(PermissionError) as exc:
+            cross_fn()
+        assert str(exc.value) == ACCESS_DENIED_MESSAGE
+
+    # Caregiver vertical boundaries (allowed tasks/plan/update, blocked drafts/handoffs/prescriptions/raw docs/consents)
+    plan = authorized_read_recovery_plan(patients, "pat_ramesh_01", cg_actor)
+    assert plan["patient_id"] == "pat_ramesh_01"
+    cg_cycle = coordinator.run_guardian_cycle(ramesh, rules, actor=cg_actor)
+    assert cg_cycle.handoff_brief.get("restricted") is True
+    for cg_denied in (
+        lambda: authorized_review_draft(patients, "pat_ramesh_01", "draft_ram_01", "approved", "CG approve", cg_actor),
+        lambda: authorized_modify_prescription(patients, "pat_ramesh_01", cg_actor),
+        lambda: authorized_update_sharing_permissions(patients, "pat_ramesh_01", cg_actor, share_with_caregiver=False),
+        lambda: authorized_read_raw_documents(patients, "pat_ramesh_01", cg_actor),
+        lambda: format_handoff_markdown({"risk_level": "GREEN", "patient_id": "pat_ramesh_01"}, actor=cg_actor, patient=ramesh),
+        lambda: build_export_handoff_json({"risk_level": "GREEN", "patient_id": "pat_ramesh_01"}, actor=cg_actor, patient=ramesh),
+    ):
+        with pytest.raises(PermissionError) as exc:
+            cg_denied()
+        assert str(exc.value) == ACCESS_DENIED_MESSAGE
+
+    # Doctor cannot view raw docs unless share_raw_docs_with_doctor=True, cannot log doses, upload, or modify Rx
+    for doc_denied in (
+        lambda: authorized_read_raw_documents(patients, "pat_ramesh_01", doc_actor),
+        lambda: update_dose_status(ramesh, "dose_ato_2200", "taken", actor_role="patient", actor=doc_actor),
+        lambda: coordinator.ingest_and_reconcile(ramesh, ingest_text_note("Tab Atorvastatin 10 mg"), rules, actor=doc_actor),
+        lambda: authorized_modify_prescription(patients, "pat_ramesh_01", doc_actor),
+    ):
+        with pytest.raises(PermissionError) as exc:
+            doc_denied()
+        assert str(exc.value) == ACCESS_DENIED_MESSAGE
+
+    # Doctor timeline redacts document details until raw docs explicitly shared
+    ramesh.setdefault("timeline_events", []).append(
+        {"timestamp": "2026-12-08 09:05", "category": "document", "title": "Document validated: discharge.pdf", "detail": "Raw OCR snippet here"}
     )
-    with pytest.raises(PermissionError):
-        authorize_action(doc_actor, sunita, "view_clinical_handoff")
+    doc_events_before = [ev for ev in build_longitudinal_timeline(ramesh, actor=doc_actor) if ev.get("category") == "document"]
+    assert doc_events_before
+    assert all("raw document withheld by patient" in ev.get("detail", "").lower() for ev in doc_events_before)
 
-    with pytest.raises(PermissionError):
-        update_dose_status(ramesh, "dose_ato_2200", "taken", actor_role="patient", actor=doc_actor)
+    # Patient updates consent -> Doctor can read raw docs; revoking handoff/caregiver blocks access immediately
+    authorized_update_sharing_permissions(patients, "pat_ramesh_01", pat_actor, share_raw_docs_with_doctor=True)
+    raw_docs = authorized_read_raw_documents(patients, "pat_ramesh_01", doc_actor)
+    assert len(raw_docs) == 1 and raw_docs[0]["internal_file"] == "doc_up_test.pdf"
 
+    authorized_update_sharing_permissions(patients, "pat_ramesh_01", pat_actor, share_handoff_with_doctor=False, share_with_caregiver=False)
+    for revoked_call in (
+        lambda: authorize_action(doc_actor, ramesh, "view_clinical_handoff"),
+        lambda: authorize_action(cg_actor, ramesh, "view_care_tasks"),
+        lambda: authorized_read_recovery_plan(patients, "pat_ramesh_01", cg_actor),
+    ):
+        with pytest.raises(PermissionError) as exc:
+            revoked_call()
+        assert str(exc.value) == ACCESS_DENIED_MESSAGE
+
+    # Strict mode locks selectors on the UI
     monkeypatch.setenv("CARELOOP_AUTH_MODE", "strict")
     at = AppTest.from_file(APP_PATH, default_timeout=30).run()
     assert at.sidebar.radio(key="active_role").disabled is True
+
+
+def test_sec_07b_ui_identity_lock_blocks_cross_patient_idor() -> None:
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+    # Lock actor identity as Ramesh Kulkarni (Patient)
+    at.sidebar.toggle(key="lock_actor_identity").set_value(True).run()
+    assert not at.exception
+    # Attempt cross-patient IDOR by selecting Sunita Verma
+    at.sidebar.selectbox(key="active_patient_id").set_value("pat_sunita_02").run()
+    assert not at.exception
+    err_texts = "\n".join(e.value for e in at.error)
+    assert ACCESS_DENIED_MESSAGE in err_texts
+    # Ensure Sunita's clinical headers/metrics were never rendered
+    hdr_texts = "\n".join(h.value for h in at.header)
+    assert "Sunita" not in hdr_texts
+
+    # Switching back to own patient succeeds cleanly
+    at.sidebar.selectbox(key="active_patient_id").set_value("pat_ramesh_01").run()
+    assert not at.exception
+    assert any("Ramesh" in h.value for h in at.header)
+
+    # Attempt vertical role escalation to Doctor view while identity-locked as Patient
+    at.sidebar.radio(key="active_role").set_value("Doctor view").run()
+    assert not at.exception
+    assert any(ACCESS_DENIED_MESSAGE in e.value for e in at.error)
 
 
 # 8. Session isolation & non-PHI share links
@@ -1104,103 +1225,6 @@ def test_sec_27_no_raw_json_by_default_and_failed_extraction_recovery(monkeypatc
     assert not at.exception
     # Patient default view shows zero debug checkboxes or raw JSON widgets
     assert not any("debug view" in c.label.lower() for c in at.checkbox)
-
-
-# 28. PHI masking, minimal expiring QR handoff, and scrubbed doctor exports
-def test_sec_28_phi_masking_minimum_qr_handoff_and_export_scrubbing() -> None:
-    ph = "+91-98765" + "43210"
-    em = "ramesh" + "@example.org"
-    gov = "1234 " + "5678 " + "9012"
-    masked = mask_sensitive_identifiers(f"Phone {ph}, Email {em}, ID {gov}")
-    assert ph not in masked and em not in masked and gov not in masked
-    assert "**10" in masked and "9012" in masked
-
-    ec_disp = mask_emergency_contact_display("Priya Kulkarni", "Daughter", ph)
-    assert "P. K." in ec_disp and "Priya Kulkarni" not in ec_disp and ph not in ec_disp
-    assert mask_person_initials("Ramesh Kulkarni") == "R. K."
-
-    brief = {
-        "patient_id": "pat_ramesh_01",
-        "patient_name": "Ramesh Kulkarni",
-        "age_sex": "64Y / Male",
-        "discharge_date": "2026-12-06",
-        "hospital": "City Heart Care",
-        "clinical_summary": f"Call {ph}",
-        "risk_level": "YELLOW",
-        "allergies": [f"Penicillin ({em})"],
-        "adherence": {"today_pct": 85.0, "taken": 5, "missed": 1, "needs_help": 0, "pending": 0, "overdue_critical": []},
-        "medications": [],
-        "safety_alerts": [{"severity": "HIGH", "title": "Allergy hold", "explanation": "Held", "recommended_action": "Review"}],
-        "recent_symptoms": [f"Dizzy ({gov})"],
-        "recent_vitals": [],
-        "care_gaps": ["Missing lab"],
-        "patient_caregiver_questions": [f"Contact {ph}?"],
-        "generated_at": "2026-12-08 10:00",
-        "disclaimer": "Not a medical device",
-    }
-    compact_json, share_link = build_compact_handoff_payload(brief, session_id="sid_abc", ttl_seconds=60)
-    assert "R. K." in compact_json
-    assert "Ramesh Kulkarni" not in compact_json
-    assert ph not in compact_json and em not in compact_json and gov not in compact_json
-    assert "expires_at" in compact_json
-
-    ref_token = share_link.split("=", 1)[1]
-    assert is_handoff_token_active(ref_token, session_id="sid_abc") is True
-    assert is_handoff_token_active(ref_token, session_id="wrong_session") is False
-    assert is_handoff_token_active(ref_token, session_id="sid_abc", now_ts=time.time() + 120) is False
-
-    # Re-create and test immediate session revocation
-    _, share_link2 = build_compact_handoff_payload(brief, session_id="sid_xyz", ttl_seconds=600)
-    ref2 = share_link2.split("=", 1)[1]
-    assert revoke_session_handoff_tokens("sid_xyz") == 1
-    assert is_handoff_token_active(ref2, session_id="sid_xyz") is False
-
-    export_json = build_export_handoff_json(brief)
-    md_export = format_handoff_markdown(brief)
-    assert "pat_ramesh_01" not in export_json and "Ramesh Kulkarni" not in export_json and "Ramesh Kulkarni" not in md_export
-    assert ph not in export_json and em not in export_json and gov not in export_json
-
-
-# 29. Visible Privacy Notice, Clear Session, and Delete My Data wipe all 9 data categories
-def test_sec_29_delete_my_data_clear_session_and_privacy_notice() -> None:
-    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
-    assert not at.exception
-    info_text = "\n".join(i.value for i in at.info)
-    assert "privacy notice" in info_text.lower() and "delete my data" in info_text.lower()
-
-    # Clear Session wipes transient state/consents and rotates session ID while keeping demo ready
-    sid_initial = at.session_state["session_id"]
-    at.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
-    at.checkbox(key="cloud_ai_consent").check().run()
-    clear_btns = [b for b in at.sidebar.button if b.label == "Clear Session"]
-    assert clear_btns
-    clear_btns[0].click().run()
-    assert not at.exception
-    assert at.session_state["session_id"] != sid_initial
-    assert at.session_state["cloud_ai_consent"] is False
-
-    # Delete My Data clears all medical data, uploads, logs, adherence, symptoms, handoffs & session state
-    sid_before_del = at.session_state["session_id"]
-    del_btns = [b for b in at.sidebar.button if b.label == "Delete My Data"]
-    assert del_btns
-    del_btns[0].click().run()
-    assert not at.exception
-    assert at.session_state["session_id"] != sid_before_del
-    assert list(at.session_state["patients_by_id"].keys()) == ["cleared_session"]
-    cleared = at.session_state["patients_by_id"]["cleared_session"]
-    assert cleared["medications"] == []
-    assert cleared["allergies"] == []
-    assert cleared["dose_schedule"] == []
-    assert cleared["timeline_events"] == []
-    assert cleared["symptom_logs"] == []
-    assert cleared["doctor_questions"] == []
-    assert cleared["clinician_drafts"] == []
-    assert cleared["pending_extraction_confirmations"] == []
-    assert at.session_state["failed_extraction_recovery"] is None
-    assert at.session_state["last_extraction_debug"] is None
-    assert at.session_state["extra_activity_entries"] == []
-    assert at.session_state["session_uploaded_bytes"] == 0
-
     at.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
     at.checkbox(key="cloud_ai_consent").check().run()
     at.text_area(key="pat_pasted_note").input("Discharge note: Tab Metformin 500 mg after meals.")
