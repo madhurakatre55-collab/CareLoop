@@ -423,7 +423,7 @@ def test_case_089_compact_handoff_share_link_format() -> None:
     ramesh = copy.deepcopy(BASE_PATIENTS["pat_ramesh_01"])
     cycle = CareCoordinatorAgent().run_guardian_cycle(ramesh, RULES, lang="en")
     compact_json, share_link = build_compact_handoff_payload(cycle.handoff_brief)
-    assert "Ramesh Kulkarni" in compact_json
+    assert "R. K." in compact_json and "Ramesh Kulkarni" not in compact_json and "expires_at" in compact_json
     assert share_link.startswith("?handoff_ref=") and "Ramesh" not in share_link and "pat_ramesh_01" not in share_link
 
 

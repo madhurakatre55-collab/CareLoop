@@ -62,6 +62,6 @@ def test_qr_handoff_generates_valid_png_bytes() -> None:
     compact_json, share_link = build_compact_handoff_payload(cycle.handoff_brief)
     png_bytes = generate_handoff_qr_bytes(compact_json)
 
-    assert "Ramesh Kulkarni" in compact_json
+    assert "R. K." in compact_json and "Ramesh Kulkarni" not in compact_json and "expires_at" in compact_json
     assert share_link.startswith("?handoff_ref=") and "Ramesh" not in share_link
     assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"

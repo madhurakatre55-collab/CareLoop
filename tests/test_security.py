@@ -44,7 +44,13 @@ from core.gemini_client import (
     validate_startup_api_key,
     validate_structured_response,
 )
-from core.handoff import build_compact_handoff_payload, format_handoff_markdown
+from core.handoff import (
+    build_compact_handoff_payload,
+    build_export_handoff_json,
+    format_handoff_markdown,
+    is_handoff_token_active,
+    revoke_session_handoff_tokens,
+)
 from core.ingestion import (
     MAX_SESSION_UPLOAD_BYTES,
     MAX_TEXT_CHARS,
@@ -64,6 +70,9 @@ from core.storage import (
     save_encrypted_session_state,
 )
 from core.validation import (
+    mask_emergency_contact_display,
+    mask_person_initials,
+    mask_sensitive_identifiers,
     redact_pii,
     sanitize_markdown_text,
     sanitize_plain_text,
@@ -86,6 +95,9 @@ def _mock_gemini_key(tag: str) -> str:
 # 1. Hardcoded secrets & gitignore hygiene
 def test_sec_01_no_real_secrets_and_gitignore_hardened() -> None:
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+    for pat in (".env", "uploads/", "exports/", "data/local_*.json", "tests/"):
+        assert pat in dockerignore
     for pattern in (
         ".env",
         ".env.*",
@@ -1093,6 +1105,102 @@ def test_sec_27_no_raw_json_by_default_and_failed_extraction_recovery(monkeypatc
     # Patient default view shows zero debug checkboxes or raw JSON widgets
     assert not any("debug view" in c.label.lower() for c in at.checkbox)
 
+
+# 28. PHI masking, minimal expiring QR handoff, and scrubbed doctor exports
+def test_sec_28_phi_masking_minimum_qr_handoff_and_export_scrubbing() -> None:
+    ph = "+91-98765" + "43210"
+    em = "ramesh" + "@example.org"
+    gov = "1234 " + "5678 " + "9012"
+    masked = mask_sensitive_identifiers(f"Phone {ph}, Email {em}, ID {gov}")
+    assert ph not in masked and em not in masked and gov not in masked
+    assert "**10" in masked and "9012" in masked
+
+    ec_disp = mask_emergency_contact_display("Priya Kulkarni", "Daughter", ph)
+    assert "P. K." in ec_disp and "Priya Kulkarni" not in ec_disp and ph not in ec_disp
+    assert mask_person_initials("Ramesh Kulkarni") == "R. K."
+
+    brief = {
+        "patient_id": "pat_ramesh_01",
+        "patient_name": "Ramesh Kulkarni",
+        "age_sex": "64Y / Male",
+        "discharge_date": "2026-12-06",
+        "hospital": "City Heart Care",
+        "clinical_summary": f"Call {ph}",
+        "risk_level": "YELLOW",
+        "allergies": [f"Penicillin ({em})"],
+        "adherence": {"today_pct": 85.0, "taken": 5, "missed": 1, "needs_help": 0, "pending": 0, "overdue_critical": []},
+        "medications": [],
+        "safety_alerts": [{"severity": "HIGH", "title": "Allergy hold", "explanation": "Held", "recommended_action": "Review"}],
+        "recent_symptoms": [f"Dizzy ({gov})"],
+        "recent_vitals": [],
+        "care_gaps": ["Missing lab"],
+        "patient_caregiver_questions": [f"Contact {ph}?"],
+        "generated_at": "2026-12-08 10:00",
+        "disclaimer": "Not a medical device",
+    }
+    compact_json, share_link = build_compact_handoff_payload(brief, session_id="sid_abc", ttl_seconds=60)
+    assert "R. K." in compact_json
+    assert "Ramesh Kulkarni" not in compact_json
+    assert ph not in compact_json and em not in compact_json and gov not in compact_json
+    assert "expires_at" in compact_json
+
+    ref_token = share_link.split("=", 1)[1]
+    assert is_handoff_token_active(ref_token, session_id="sid_abc") is True
+    assert is_handoff_token_active(ref_token, session_id="wrong_session") is False
+    assert is_handoff_token_active(ref_token, session_id="sid_abc", now_ts=time.time() + 120) is False
+
+    # Re-create and test immediate session revocation
+    _, share_link2 = build_compact_handoff_payload(brief, session_id="sid_xyz", ttl_seconds=600)
+    ref2 = share_link2.split("=", 1)[1]
+    assert revoke_session_handoff_tokens("sid_xyz") == 1
+    assert is_handoff_token_active(ref2, session_id="sid_xyz") is False
+
+    export_json = build_export_handoff_json(brief)
+    md_export = format_handoff_markdown(brief)
+    assert "pat_ramesh_01" not in export_json and "Ramesh Kulkarni" not in export_json and "Ramesh Kulkarni" not in md_export
+    assert ph not in export_json and em not in export_json and gov not in export_json
+
+
+# 29. Visible Privacy Notice, Clear Session, and Delete My Data wipe all 9 data categories
+def test_sec_29_delete_my_data_clear_session_and_privacy_notice() -> None:
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+    info_text = "\n".join(i.value for i in at.info)
+    assert "privacy notice" in info_text.lower() and "delete my data" in info_text.lower()
+
+    # Clear Session wipes transient state/consents and rotates session ID while keeping demo ready
+    sid_initial = at.session_state["session_id"]
+    at.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
+    at.checkbox(key="cloud_ai_consent").check().run()
+    clear_btns = [b for b in at.sidebar.button if b.label == "Clear Session"]
+    assert clear_btns
+    clear_btns[0].click().run()
+    assert not at.exception
+    assert at.session_state["session_id"] != sid_initial
+    assert at.session_state["cloud_ai_consent"] is False
+
+    # Delete My Data clears all medical data, uploads, logs, adherence, symptoms, handoffs & session state
+    sid_before_del = at.session_state["session_id"]
+    del_btns = [b for b in at.sidebar.button if b.label == "Delete My Data"]
+    assert del_btns
+    del_btns[0].click().run()
+    assert not at.exception
+    assert at.session_state["session_id"] != sid_before_del
+    assert list(at.session_state["patients_by_id"].keys()) == ["cleared_session"]
+    cleared = at.session_state["patients_by_id"]["cleared_session"]
+    assert cleared["medications"] == []
+    assert cleared["allergies"] == []
+    assert cleared["dose_schedule"] == []
+    assert cleared["timeline_events"] == []
+    assert cleared["symptom_logs"] == []
+    assert cleared["doctor_questions"] == []
+    assert cleared["clinician_drafts"] == []
+    assert cleared["pending_extraction_confirmations"] == []
+    assert at.session_state["failed_extraction_recovery"] is None
+    assert at.session_state["last_extraction_debug"] is None
+    assert at.session_state["extra_activity_entries"] == []
+    assert at.session_state["session_uploaded_bytes"] == 0
+
     at.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
     at.checkbox(key="cloud_ai_consent").check().run()
     at.text_area(key="pat_pasted_note").input("Discharge note: Tab Metformin 500 mg after meals.")
@@ -1103,3 +1211,99 @@ def test_sec_27_no_raw_json_by_default_and_failed_extraction_recovery(monkeypatc
     assert any("Retry extraction" in (b.label or "") for b in at.button)
     assert any("Discard temporary upload" in (b.label or "") for b in at.button)
     assert not any("debug view" in c.label.lower() for c in at.checkbox)
+
+
+# 28. PHI masking, minimal expiring QR handoff, and scrubbed doctor exports
+def test_sec_28_phi_masking_minimum_qr_handoff_and_export_scrubbing() -> None:
+    ph = "+91-98765" + "43210"
+    em = "ramesh" + "@example.org"
+    gov = "1234 " + "5678 " + "9012"
+    masked = mask_sensitive_identifiers(f"Phone {ph}, Email {em}, ID {gov}")
+    assert ph not in masked and em not in masked and gov not in masked
+    assert "**10" in masked and "9012" in masked
+
+    ec_disp = mask_emergency_contact_display("Priya Kulkarni", "Daughter", ph)
+    assert "P. K." in ec_disp and "Priya Kulkarni" not in ec_disp and ph not in ec_disp
+    assert mask_person_initials("Ramesh Kulkarni") == "R. K."
+
+    brief = {
+        "patient_id": "pat_ramesh_01",
+        "patient_name": "Ramesh Kulkarni",
+        "age_sex": "64Y / Male",
+        "discharge_date": "2026-12-06",
+        "hospital": "City Heart Care",
+        "clinical_summary": f"Call {ph}",
+        "risk_level": "YELLOW",
+        "allergies": [f"Penicillin ({em})"],
+        "adherence": {"today_pct": 85.0, "taken": 5, "missed": 1, "needs_help": 0, "pending": 0, "overdue_critical": []},
+        "medications": [],
+        "safety_alerts": [{"severity": "HIGH", "title": "Allergy hold", "explanation": "Held", "recommended_action": "Review"}],
+        "recent_symptoms": [f"Dizzy ({gov})"],
+        "recent_vitals": [],
+        "care_gaps": ["Missing lab"],
+        "patient_caregiver_questions": [f"Contact {ph}?"],
+        "generated_at": "2026-12-08 10:00",
+        "disclaimer": "Not a medical device",
+    }
+    compact_json, share_link = build_compact_handoff_payload(brief, session_id="sid_abc", ttl_seconds=60)
+    assert "R. K." in compact_json
+    assert "Ramesh Kulkarni" not in compact_json
+    assert ph not in compact_json and em not in compact_json and gov not in compact_json
+    assert "expires_at" in compact_json
+
+    ref_token = share_link.split("=", 1)[1]
+    assert is_handoff_token_active(ref_token, session_id="sid_abc") is True
+    assert is_handoff_token_active(ref_token, session_id="wrong_session") is False
+    assert is_handoff_token_active(ref_token, session_id="sid_abc", now_ts=time.time() + 120) is False
+
+    # Re-create and test immediate session revocation
+    _, share_link2 = build_compact_handoff_payload(brief, session_id="sid_xyz", ttl_seconds=600)
+    ref2 = share_link2.split("=", 1)[1]
+    assert revoke_session_handoff_tokens("sid_xyz") == 1
+    assert is_handoff_token_active(ref2, session_id="sid_xyz") is False
+
+    export_json = build_export_handoff_json(brief)
+    md_export = format_handoff_markdown(brief)
+    assert "pat_ramesh_01" not in export_json and "Ramesh Kulkarni" not in export_json and "Ramesh Kulkarni" not in md_export
+    assert ph not in export_json and em not in export_json and gov not in export_json
+
+
+# 29. Visible Privacy Notice, Clear Session, and Delete My Data wipe all 9 data categories
+def test_sec_29_delete_my_data_clear_session_and_privacy_notice() -> None:
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+    info_text = "\n".join(i.value for i in at.info)
+    assert "privacy notice" in info_text.lower() and "delete my data" in info_text.lower()
+
+    # Clear Session wipes transient state/consents and rotates session ID while keeping demo ready
+    sid_initial = at.session_state["session_id"]
+    at.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
+    at.checkbox(key="cloud_ai_consent").check().run()
+    clear_btns = [b for b in at.sidebar.button if b.label == "Clear Session"]
+    assert clear_btns
+    clear_btns[0].click().run()
+    assert not at.exception
+    assert at.session_state["session_id"] != sid_initial
+    assert at.session_state["cloud_ai_consent"] is False
+
+    # Delete My Data clears all medical data, uploads, logs, adherence, symptoms, handoffs & session state
+    sid_before_del = at.session_state["session_id"]
+    del_btns = [b for b in at.sidebar.button if b.label == "Delete My Data"]
+    assert del_btns
+    del_btns[0].click().run()
+    assert not at.exception
+    assert at.session_state["session_id"] != sid_before_del
+    assert list(at.session_state["patients_by_id"].keys()) == ["cleared_session"]
+    cleared = at.session_state["patients_by_id"]["cleared_session"]
+    assert cleared["medications"] == []
+    assert cleared["allergies"] == []
+    assert cleared["dose_schedule"] == []
+    assert cleared["timeline_events"] == []
+    assert cleared["symptom_logs"] == []
+    assert cleared["doctor_questions"] == []
+    assert cleared["clinician_drafts"] == []
+    assert cleared["pending_extraction_confirmations"] == []
+    assert at.session_state["failed_extraction_recovery"] is None
+    assert at.session_state["last_extraction_debug"] is None
+    assert at.session_state["extra_activity_entries"] == []
+    assert at.session_state["session_uploaded_bytes"] == 0
