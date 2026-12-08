@@ -109,5 +109,17 @@ CareLoop/
 
 4. **Run the test suite:**
    ```bash
+   python -m pip install -r requirements-dev.txt
    python -m pytest -v
    ```
+
+---
+
+## Security, Privacy & Production HTTPS Deployment
+
+- **Server-Side Secrets & Zero Remote Retention:** Keep `GEMINI_API_KEY` on the server via `.env` or `.streamlit/secrets.toml` (`CARELOOP_ALLOW_BYOK=false` by default). Gemini Interactions API requests explicitly pass `store=False`, and users must consent before external cloud AI processing.
+- **Upload & Prompt-Injection Hardening:** Uploads are bounded to `5 MB` / `25,000` text characters, checked by magic bytes, scrubbed of image EXIF/GPS metadata, scanned for active PDF objects (`/JavaScript`, `/Launch`, `/OpenAction`), isolated in untrusted boundary tags, and checked for prohibited clinical directives.
+- **Role-Based Access Control (`core/authz.py`):** Demo switcher defaults to `CARELOOP_AUTH_MODE=demo_rbac` (scoping actions to the selected role's care-circle actor). Set `CARELOOP_AUTH_MODE=strict` in production with external OIDC (`st.login`) so role/patient switching is locked.
+- **Encrypted Local State (`core/storage.py`):** Optional local persistence (`CARELOOP_ENABLE_LOCAL_PERSISTENCE=true`) stores AES-authenticated (`Fernet`) encrypted files outside the source tree with atomic writes and TTL expiry.
+- **HTTPS & Security Headers:** Never expose Streamlit port `8501` directly to the internet. Terminate TLS 1.2/1.3 at a reverse proxy using [deploy/nginx.conf](deploy/nginx.conf) enforcing `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`.
+

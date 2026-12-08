@@ -1,7 +1,7 @@
-streamlit>=1.57.0
-google-genai>=3.5.0
-pydantic>=2.0.0
-python-dotenv>=1.0.0
-qrcode>=8.0
-pillow>=10.0.0
-pytest>=8.0.0
+streamlit>=1.68.0,<2.0.0
+google-genai>=3.8.0,<4.0.0
+pydantic>=2.13.5,<3.0.0
+python-dotenv>=1.2.4,<2.0.0
+qrcode>=8.2,<9.0
+pillow>=12.3.0,<13.0.0
+cryptography>=51.0.1,<52.0.0

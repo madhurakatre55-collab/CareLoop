@@ -11,11 +11,17 @@ ENV/
 
 # Environment variables & Streamlit secrets
 .env
-.env.local
+.env.*
+!.env.example
 .streamlit/secrets.toml
 
-# Local demo runtime persistence
+# Keys, certificates & runtime state
+*.pem
+*.key
+*.p12
+*.enc
 data/local_state.json
+data/*_state*.json
 *.log
 
 # Testing & caches

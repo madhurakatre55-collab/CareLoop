@@ -10,3 +10,15 @@ gatherUsageStats = false
 
 [server]
 headless = true
+maxUploadSize = 5
+enableXsrfProtection = true
+enableCORS = true
+enableStaticServing = false
+runOnSave = false
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "minimal"
+
+[logger]
+level = "warning"
