@@ -1,4 +1,4 @@
-"""Doctor / Clinician Reviewer View: concise clinical handoff brief, draft approval, and QR summary."""
+"""Doctor / Clinician Reviewer View: RBAC-protected handoff brief, draft approval, and QR summary."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from agents.care_coordinator_agent import GuardianCycleResult
+from core.authz import ActorContext, authorize_action
 from core.handoff import (
     build_compact_handoff_payload,
     format_handoff_markdown,
@@ -17,6 +18,7 @@ from core.handoff import (
 )
 from core.language import t
 from core.timeline import build_longitudinal_timeline
+from core.validation import sanitize_plain_text
 from ui.components import render_adherence_chart, render_risk_banner, render_timeline_section
 
 
@@ -24,8 +26,12 @@ def render_doctor_view(
     patient: dict[str, Any],
     cycle: GuardianCycleResult,
     lang: str,
+    actor: ActorContext | None = None,
 ) -> None:
     """Render the clinical handoff brief and human-in-the-loop review queue."""
+    if actor is not None:
+        authorize_action(actor, patient, "view_clinical_handoff")
+
     doc_name = patient.get("care_circle", {}).get("clinician_name", "Clinician Reviewer")
     st.header(f":material/medical_information: {t('role_doctor', lang)} — {doc_name}", anchor=False)
     st.info(
@@ -63,7 +69,7 @@ def render_doctor_view(
     if active_tab == "handoff":
         _render_handoff_brief(patient, brief)
     elif active_tab == "drafts":
-        _render_review_drafts(patient)
+        _render_review_drafts(patient, actor=actor)
     else:
         st.subheader("Adherence trajectory", icon=":material/analytics:")
         render_adherence_chart(patient, key_suffix="doctor")
@@ -141,7 +147,6 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
         for q in brief["patient_caregiver_questions"] or ["No questions submitted."]:
             st.markdown(f"- {q}")
 
-    # QR Code + Shareable Handoff Brief Export
     st.subheader("Next-clinic QR handoff & export", icon=":material/qr_code_2:")
     compact_json, share_link = build_compact_handoff_payload(brief)
     qr_bytes = generate_handoff_qr_bytes(compact_json)
@@ -152,12 +157,12 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
     with qr_col:
         st.image(
             qr_bytes,
-            caption="Scan at clinic intake for compact handoff summary",
+            caption="Scan at clinic intake for offline compact summary",
             alt=f"QR code encoding compact CareLoop clinical handoff summary for {brief['patient_name']}",
             width=220,
         )
     with export_col:
-        st.markdown("**Shareable handoff query link (demo):**")
+        st.markdown("**Opaque non-PHI handoff reference link:**")
         st.code(share_link, language="text")
         with st.expander("Inspect compact QR payload JSON", on_change="rerun") as exp:
             if exp.open:
@@ -180,7 +185,10 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
             )
 
 
-def _render_review_drafts(patient: dict[str, Any]) -> None:
+def _render_review_drafts(patient: dict[str, Any], actor: ActorContext | None = None) -> None:
+    if actor is not None:
+        authorize_action(actor, patient, "review_ai_drafts")
+
     st.subheader("Clinician approval queue (human-in-the-loop)", icon=":material/approval:")
     drafts = patient.get("clinician_drafts", [])
     if not drafts:
@@ -206,6 +214,7 @@ def _render_review_drafts(patient: dict[str, Any]) -> None:
             note_val = st.text_input(
                 "Clinician review note",
                 value=draft.get("clinician_note", ""),
+                max_chars=300,
                 key=f"doc_note_{draft['draft_id']}_{idx}",
                 placeholder="Document clinical decision or follow-up instruction...",
             )
@@ -216,14 +225,17 @@ def _render_review_drafts(patient: dict[str, Any]) -> None:
                     type="primary",
                     icon=":material/check:",
                 ):
+                    if actor is not None:
+                        authorize_action(actor, patient, "approve_or_hold_escalations")
+                    safe_note = sanitize_plain_text(note_val, max_len=300)
                     draft["status"] = "approved"
-                    draft["clinician_note"] = note_val
+                    draft["clinician_note"] = safe_note
                     patient.setdefault("timeline_events", []).append(
                         {
                             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
                             "category": "clinician_review",
                             "title": f"Clinician approved draft: {draft.get('title', '')}",
-                            "detail": note_val or "Approved by reviewing clinician.",
+                            "detail": safe_note or "Approved by reviewing clinician.",
                         }
                     )
                     st.toast("Draft approved by clinician.")
@@ -234,14 +246,17 @@ def _render_review_drafts(patient: dict[str, Any]) -> None:
                     key=f"doc_hold_{draft['draft_id']}_{idx}",
                     icon=":material/pause:",
                 ):
+                    if actor is not None:
+                        authorize_action(actor, patient, "approve_or_hold_escalations")
+                    safe_note = sanitize_plain_text(note_val, max_len=300)
                     draft["status"] = "held"
-                    draft["clinician_note"] = note_val
+                    draft["clinician_note"] = safe_note
                     patient.setdefault("timeline_events", []).append(
                         {
                             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
                             "category": "clinician_review",
                             "title": f"Clinician held draft: {draft.get('title', '')}",
-                            "detail": note_val or "Marked as held for clinic discussion.",
+                            "detail": safe_note or "Marked as held for clinic discussion.",
                         }
                     )
                     st.toast("Draft held.")

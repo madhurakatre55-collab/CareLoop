@@ -1,4 +1,4 @@
-"""Family Caregiver View: daily care tasks, medication confirmation, vitals/symptoms, care gaps, and doctor updates."""
+"""Family Caregiver View: daily care tasks, validated vitals/symptoms, care gaps, and doctor updates."""
 
 from __future__ import annotations
 
@@ -9,8 +9,16 @@ import streamlit as st
 
 from agents.care_coordinator_agent import CareCoordinatorAgent, GuardianCycleResult
 from core.adherence import update_dose_status
+from core.authz import ActorContext, authorize_action
 from core.language import SYMPTOM_LABELS, symptom_label, t
 from core.timeline import build_longitudinal_timeline
+from core.validation import (
+    sanitize_plain_text,
+    validate_bp,
+    validate_spo2,
+    validate_sugar,
+    validate_temp,
+)
 from ui.components import (
     render_adherence_chart,
     render_care_gaps_list,
@@ -26,8 +34,12 @@ def render_caregiver_view(
     coordinator: CareCoordinatorAgent,
     rules: dict[str, Any],
     lang: str,
+    actor: ActorContext | None = None,
 ) -> None:
     """Render the Family Caregiver dashboard for coordinating care at home."""
+    if actor is not None:
+        authorize_action(actor, patient, "view_care_tasks")
+
     cg_name = patient.get("care_circle", {}).get("caregiver_name", "Family Caregiver")
     st.header(f":material/family_restroom: {t('role_caregiver', lang)} — {cg_name}", anchor=False)
     st.caption(f"Supporting recovery for **{patient['name']}** · {patient.get('hospital_name', '')}")
@@ -36,30 +48,10 @@ def render_caregiver_view(
 
     adherence = cycle.sentinel.adherence
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric(
-        "Today's adherence",
-        f"{adherence.adherence_pct:.0f}%",
-        border=True,
-        height="stretch",
-    )
-    m2.metric(
-        "Doses taken",
-        f"{adherence.taken_count} / {adherence.total_doses}",
-        border=True,
-        height="stretch",
-    )
-    m3.metric(
-        "Open care gaps",
-        str(len(cycle.sentinel.care_gaps)),
-        border=True,
-        height="stretch",
-    )
-    m4.metric(
-        "Safety alerts",
-        str(len(cycle.sentinel.safety_alerts)),
-        border=True,
-        height="stretch",
-    )
+    m1.metric("Today's adherence", f"{adherence.adherence_pct:.0f}%", border=True, height="stretch")
+    m2.metric("Doses taken", f"{adherence.taken_count} / {adherence.total_doses}", border=True, height="stretch")
+    m3.metric("Open care gaps", str(len(cycle.sentinel.care_gaps)), border=True, height="stretch")
+    m4.metric("Safety alerts", str(len(cycle.sentinel.safety_alerts)), border=True, height="stretch")
 
     tabs = ["caregiver_tasks_heading", "caregiver_vitals_heading", "care_gaps_heading", "nav_documents", "nav_timeline"]
     active_tab = st.segmented_control(
@@ -72,18 +64,20 @@ def render_caregiver_view(
     ) or "caregiver_tasks_heading"
 
     if active_tab == "caregiver_tasks_heading":
-        _render_care_tasks(patient, lang)
+        _render_care_tasks(patient, lang, actor=actor)
     elif active_tab == "caregiver_vitals_heading":
-        _render_vitals_and_symptoms(patient, lang)
+        _render_vitals_and_symptoms(patient, lang, actor=actor)
     elif active_tab == "care_gaps_heading":
+        if actor is not None:
+            authorize_action(actor, patient, "view_care_gaps")
         render_care_gaps_list(cycle.sentinel.care_gaps, patient, allow_booking_action=True, lang=lang)
     elif active_tab == "nav_documents":
-        render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="cg")
+        render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="cg", actor=actor)
     else:
         render_timeline_section(build_longitudinal_timeline(patient), lang=lang)
 
 
-def _render_care_tasks(patient: dict[str, Any], lang: str) -> None:
+def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:
     st.subheader("Medication administration checklist", icon=":material/checklist:")
     meds_by_id = {m["med_id"]: m for m in patient.get("medications", [])}
 
@@ -107,7 +101,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str) -> None:
                     st.badge("Critical medicine", icon=":material/star:", color="violet")
             st.markdown(f"**{med.get('clinical_name', '')}** — {med.get('clinical_regimen', '')}")
             if dose.get("note"):
-                st.caption(f"Last note: {dose['note']}")
+                st.caption(f"Last note: {sanitize_plain_text(dose['note'], 200)}")
 
             with st.container(horizontal=True):
                 if st.button(
@@ -122,6 +116,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str) -> None:
                         "taken",
                         actor_role="caregiver",
                         note="Confirmed given by family caregiver",
+                        actor=actor,
                     )
                     st.rerun()
 
@@ -136,6 +131,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str) -> None:
                         "missed",
                         actor_role="caregiver",
                         note="Marked missed by caregiver — escalation check queued",
+                        actor=actor,
                     )
                     st.rerun()
 
@@ -150,6 +146,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str) -> None:
                         "needs_help",
                         actor_role="caregiver",
                         note="Caregiver flagged difficulty or side-effect concern",
+                        actor=actor,
                     )
                     st.rerun()
 
@@ -162,56 +159,68 @@ def _render_care_tasks(patient: dict[str, Any], lang: str) -> None:
             note_text = st.text_area(
                 "Caregiver observation or question for next visit",
                 placeholder="e.g., Father felt dizzy twice today after sitting up; please advise if BP check frequency should change.",
+                max_chars=300,
                 key="cg_doc_note_input",
             )
             if st.form_submit_button("Add to Doctor Handoff Brief", type="primary", icon=":material/add_to_queue:"):
-                if note_text.strip():
-                    patient.setdefault("doctor_questions", []).append(f"[Caregiver] {note_text.strip()}")
+                safe_note = sanitize_plain_text(note_text, max_len=300)
+                if safe_note:
+                    if actor is not None:
+                        authorize_action(actor, patient, "prepare_doctor_update")
+                    patient.setdefault("doctor_questions", []).append(f"[Caregiver] {safe_note}")
                     patient.setdefault("timeline_events", []).append(
                         {
                             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
                             "category": "caregiver_update",
                             "title": "Caregiver added observation for doctor handoff",
-                            "detail": note_text.strip(),
+                            "detail": safe_note,
                         }
                     )
                     st.toast("Added to Doctor Handoff Brief.")
                     st.rerun()
 
 
-def _render_vitals_and_symptoms(patient: dict[str, Any], lang: str) -> None:
+def _render_vitals_and_symptoms(
+    patient: dict[str, Any],
+    lang: str,
+    actor: ActorContext | None = None,
+) -> None:
     st.subheader(t("caregiver_vitals_heading", lang), icon=":material/monitor_heart:")
 
     with st.form("cg_vitals_form", border=True):
         c1, c2 = st.columns(2)
         with c1:
-            bp = st.text_input("Blood pressure (mmHg)", placeholder="e.g. 124/78", key="cg_bp")
-            temp = st.text_input("Temperature (°F)", placeholder="e.g. 98.4", key="cg_temp")
+            bp = st.text_input("Blood pressure (mmHg)", placeholder="e.g. 124/78", max_chars=15, key="cg_bp")
+            temp = st.text_input("Temperature (°F)", placeholder="e.g. 98.4", max_chars=10, key="cg_temp")
         with c2:
-            sugar = st.text_input("Blood sugar (mg/dL)", placeholder="e.g. 136", key="cg_sugar")
-            spo2 = st.text_input("SpO2 (%)", placeholder="e.g. 98%", key="cg_spo2")
+            sugar = st.text_input("Blood sugar (mg/dL)", placeholder="e.g. 136", max_chars=10, key="cg_sugar")
+            spo2 = st.text_input("SpO2 (%)", placeholder="e.g. 98%", max_chars=10, key="cg_spo2")
         save_vitals = st.form_submit_button("Save home vitals", type="primary", icon=":material/save:")
 
     if save_vitals and any([bp.strip(), sugar.strip(), temp.strip(), spo2.strip()]):
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M")
-        rec = {
-            "timestamp": ts,
-            "bp": bp.strip(),
-            "sugar": sugar.strip(),
-            "temp": temp.strip(),
-            "spo2": spo2.strip(),
-        }
-        patient.setdefault("vitals_logs", []).append(rec)
-        patient.setdefault("timeline_events", []).append(
-            {
-                "timestamp": ts,
-                "category": "vitals",
-                "title": "Home vitals logged by caregiver",
-                "detail": f"BP: {rec['bp'] or '—'} | Sugar: {rec['sugar'] or '—'} | Temp: {rec['temp'] or '—'} | SpO2: {rec['spo2'] or '—'}",
+        if actor is not None:
+            authorize_action(actor, patient, "log_symptoms_for_patient")
+        try:
+            rec = {
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "bp": validate_bp(bp),
+                "sugar": validate_sugar(sugar),
+                "temp": validate_temp(temp),
+                "spo2": validate_spo2(spo2),
             }
-        )
-        st.toast("Home vitals added to timeline & doctor handoff.")
-        st.rerun()
+            patient.setdefault("vitals_logs", []).append(rec)
+            patient.setdefault("timeline_events", []).append(
+                {
+                    "timestamp": rec["timestamp"],
+                    "category": "vitals",
+                    "title": "Home vitals logged by caregiver",
+                    "detail": f"BP: {rec['bp'] or '—'} | Sugar: {rec['sugar'] or '—'} | Temp: {rec['temp'] or '—'} | SpO2: {rec['spo2'] or '—'}",
+                }
+            )
+            st.toast("Home vitals added to timeline & doctor handoff.")
+            st.rerun()
+        except ValueError as err:
+            st.error(str(err), title="Invalid vital sign format", icon=":material/error:")
 
     with st.form("cg_symptom_form", border=True):
         st.markdown("**Log symptom observed for patient**")
@@ -228,10 +237,13 @@ def _render_vitals_and_symptoms(patient: dict[str, Any], lang: str) -> None:
             format_func=lambda s: t(f"severity_{s}", lang),
             key="cg_sym_severity",
         )
-        sym_note = st.text_input("Caregiver observation details", key="cg_sym_note")
+        sym_note = st.text_input("Caregiver observation details", max_chars=300, key="cg_sym_note")
         if st.form_submit_button("Log symptom & re-evaluate risk", icon=":material/warning:"):
+            if actor is not None:
+                authorize_action(actor, patient, "log_symptoms_for_patient")
             ts = datetime.now().strftime("%Y-%m-%d %H:%M")
             lbl = symptom_label(sym_code, "en")
+            safe_note = sanitize_plain_text(sym_note, max_len=300) or "Logged by family caregiver."
             patient.setdefault("symptom_logs", []).append(
                 {
                     "symptom_id": f"sym_cg_{len(patient.get('symptom_logs', [])) + 1}",
@@ -240,7 +252,7 @@ def _render_vitals_and_symptoms(patient: dict[str, Any], lang: str) -> None:
                     "severity": sym_sev or "moderate",
                     "timestamp": ts,
                     "reported_by": "caregiver",
-                    "notes": sym_note.strip() or "Logged by family caregiver.",
+                    "notes": safe_note,
                 }
             )
             patient.setdefault("timeline_events", []).append(
@@ -248,7 +260,7 @@ def _render_vitals_and_symptoms(patient: dict[str, Any], lang: str) -> None:
                     "timestamp": ts,
                     "category": "symptom",
                     "title": f"Caregiver logged symptom: {lbl} ({sym_sev or 'moderate'})",
-                    "detail": sym_note.strip() or "Logged by family caregiver.",
+                    "detail": safe_note,
                 }
             )
             st.toast("Symptom logged.")

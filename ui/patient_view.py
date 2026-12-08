@@ -1,4 +1,4 @@
-"""Patient View: simple multilingual recovery plan, dose confirmation, symptom check-in, and voice support."""
+"""Patient View: simple multilingual recovery plan, dose confirmation, consent-gated uploads, and symptoms."""
 
 from __future__ import annotations
 
@@ -9,9 +9,16 @@ import streamlit as st
 
 from agents.care_coordinator_agent import CareCoordinatorAgent, GuardianCycleResult
 from core.adherence import update_dose_status
-from core.ingestion import get_sample_documents, ingest_text_note, ingest_uploaded_file
+from core.authz import ActorContext, authorize_action
+from core.ingestion import (
+    MAX_TEXT_CHARS,
+    get_sample_documents,
+    ingest_text_note,
+    ingest_uploaded_file,
+)
 from core.language import SYMPTOM_LABELS, pick_localized, symptom_label, t
 from core.timeline import build_longitudinal_timeline
+from core.validation import sanitize_plain_text
 from ui.components import render_risk_banner, render_timeline_section, render_voice_reader
 
 
@@ -21,13 +28,24 @@ def render_document_ingestion_panel(
     rules: dict[str, Any],
     lang: str,
     key_prefix: str = "pat",
+    actor: ActorContext | None = None,
 ) -> None:
-    """Shared accessible upload/paste/sample-document panel for Patient and Caregiver views."""
+    """Shared accessible upload/paste/sample-document panel with size, type, and consent controls."""
     st.subheader(t("nav_documents", lang), icon=":material/upload_file:")
     st.caption(
-        "Upload a discharge summary, outpatient prescription, or lab report (PDF, image, or text), "
+        "Upload a discharge summary, outpatient prescription, or lab report (max 5 MB: PDF, PNG, JPG, WEBP, TXT, MD), "
         "paste text, or try a realistic sample document below."
     )
+
+    with st.container(border=True, key=f"{key_prefix}_privacy_consent_box"):
+        st.checkbox(
+            "I consent to optional cloud Gemini AI parsing when configured (zero remote retention: store=False)",
+            key="cloud_ai_consent",
+        )
+        st.toggle(
+            "Mask phone numbers, emails, and IDs before cloud AI processing",
+            key="redact_cloud_pii",
+        )
 
     samples = get_sample_documents()
     with st.container(border=True, key=f"{key_prefix}_sample_box"):
@@ -41,6 +59,8 @@ def render_document_ingestion_panel(
                     width="stretch",
                     icon=":material/description:",
                 ):
+                    if actor is not None:
+                        authorize_action(actor, patient, "upload_records")
                     doc = ingest_text_note(sample_info["text"], title=sample_info["filename"])
                     api_key = st.session_state.get("gemini_api_key_input", "")
                     stats, cycle, warn = coordinator.ingest_and_reconcile(
@@ -50,9 +70,11 @@ def render_document_ingestion_panel(
                         lang=lang,
                         api_key=api_key,
                         acked_notifs=st.session_state.get("acked_notifs"),
+                        cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
+                        redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
                     )
                     st.session_state["extra_activity_entries"] = (
-                        cycle.activity_feed[:1] + st.session_state.get("extra_activity_entries", [])
+                        cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
                     )[:12]
                     st.session_state["last_ingest_summary"] = (stats, warn)
                     st.rerun()
@@ -71,13 +93,14 @@ def render_document_ingestion_panel(
 
     with st.form(f"{key_prefix}_doc_upload_form", border=True):
         uploaded = st.file_uploader(
-            "Upload discharge PDF, photo, or text file",
+            "Upload discharge PDF, photo, or text file (max 5 MB)",
             type=["pdf", "png", "jpg", "jpeg", "webp", "txt", "md"],
             key=f"{key_prefix}_file_upload",
         )
         pasted_text = st.text_area(
             "Or paste medical note / prescription text",
             height=130,
+            max_chars=MAX_TEXT_CHARS,
             key=f"{key_prefix}_pasted_note",
             placeholder="Paste discharge instructions, prescription medicines, or lab report values...",
         )
@@ -88,29 +111,36 @@ def render_document_ingestion_panel(
         )
 
     if submitted:
-        doc = None
-        if uploaded is not None:
-            doc = ingest_uploaded_file(uploaded.name, uploaded.getvalue())
-        elif pasted_text.strip():
-            doc = ingest_text_note(pasted_text.strip(), title="pasted_patient_record.txt")
+        if actor is not None:
+            authorize_action(actor, patient, "upload_records")
+        try:
+            doc = None
+            if uploaded is not None:
+                doc = ingest_uploaded_file(uploaded.name, uploaded.getvalue())
+            elif pasted_text.strip():
+                doc = ingest_text_note(pasted_text.strip(), title="pasted_patient_record.txt")
 
-        if doc is None:
-            st.warning("Please upload a file or paste medical text first.", icon=":material/warning:")
-        else:
-            api_key = st.session_state.get("gemini_api_key_input", "")
-            stats, cycle, warn = coordinator.ingest_and_reconcile(
-                patient=patient,
-                doc=doc,
-                rules=rules,
-                lang=lang,
-                api_key=api_key,
-                acked_notifs=st.session_state.get("acked_notifs"),
-            )
-            st.session_state["extra_activity_entries"] = (
-                cycle.activity_feed[:1] + st.session_state.get("extra_activity_entries", [])
-            )[:12]
-            st.session_state["last_ingest_summary"] = (stats, warn)
-            st.rerun()
+            if doc is None:
+                st.warning("Please upload a file or paste medical text first.", icon=":material/warning:")
+            else:
+                api_key = st.session_state.get("gemini_api_key_input", "")
+                stats, cycle, warn = coordinator.ingest_and_reconcile(
+                    patient=patient,
+                    doc=doc,
+                    rules=rules,
+                    lang=lang,
+                    api_key=api_key,
+                    acked_notifs=st.session_state.get("acked_notifs"),
+                    cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
+                    redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
+                )
+                st.session_state["extra_activity_entries"] = (
+                    cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
+                )[:12]
+                st.session_state["last_ingest_summary"] = (stats, warn)
+                st.rerun()
+        except ValueError as val_err:
+            st.error(str(val_err), title="Upload validation blocked", icon=":material/gpp_maybe:")
 
 
 def render_patient_view(
@@ -119,8 +149,12 @@ def render_patient_view(
     coordinator: CareCoordinatorAgent,
     rules: dict[str, Any],
     lang: str,
+    actor: ActorContext | None = None,
 ) -> None:
     """Render the warm, plain-language Patient recovery experience."""
+    if actor is not None:
+        authorize_action(actor, patient, "view_plain_recovery_plan")
+
     st.header(f":material/person: {t('role_patient', lang)} — {patient['name']}", anchor=False)
     st.write(pick_localized(patient.get("primary_condition_plain", ""), lang))
 
@@ -149,16 +183,16 @@ def render_patient_view(
     active_tab = selected_tab or "nav_overview"
 
     if active_tab == "nav_overview":
-        _render_todays_plan(patient, lang)
+        _render_todays_plan(patient, lang, actor=actor)
     elif active_tab == "nav_symptoms":
-        _render_symptom_checkin(patient, lang)
+        _render_symptom_checkin(patient, lang, actor=actor)
     elif active_tab == "nav_documents":
-        render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="pat")
+        render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="pat", actor=actor)
     else:
         render_timeline_section(build_longitudinal_timeline(patient), lang=lang)
 
 
-def _render_todays_plan(patient: dict[str, Any], lang: str) -> None:
+def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:
     st.subheader(t("meds_heading", lang), icon=":material/medication:")
     meds_by_id = {m["med_id"]: m for m in patient.get("medications", [])}
 
@@ -203,7 +237,7 @@ def _render_todays_plan(patient: dict[str, Any], lang: str) -> None:
                     icon=":material/check:",
                     disabled=(status == "taken"),
                 ):
-                    update_dose_status(patient, dose["dose_id"], "taken", actor_role="patient")
+                    update_dose_status(patient, dose["dose_id"], "taken", actor_role="patient", actor=actor)
                     st.toast("Marked as taken!")
                     st.rerun()
 
@@ -219,11 +253,11 @@ def _render_todays_plan(patient: dict[str, Any], lang: str) -> None:
                         "needs_help",
                         actor_role="patient",
                         note="Patient requested caregiver/doctor help with this medicine",
+                        actor=actor,
                     )
                     st.toast("Caregiver alerted that help is needed.")
                     st.rerun()
 
-    # Follow-up appointments and preparation checklist
     if patient.get("followups"):
         st.subheader(t("followups_heading", lang), icon=":material/calendar_month:")
         for idx, fu in enumerate(patient["followups"]):
@@ -255,28 +289,32 @@ def _render_todays_plan(patient: dict[str, Any], lang: str) -> None:
     with st.container(border=True, key="pat_questions_card"):
         st.subheader(t("questions_heading", lang), icon=":material/help_center:")
         for q in patient.get("doctor_questions", []):
-            st.markdown(f"- {q}")
+            st.markdown(f"- {sanitize_plain_text(q, 300)}")
         with st.form("pat_add_question_form", border=False):
             new_q = st.text_input(
                 t("questions_heading", lang),
                 placeholder="e.g., Can I go for a short walk after breakfast?",
+                max_chars=300,
                 key="pat_new_question_input",
             )
             if st.form_submit_button(t("save_question_btn", lang), icon=":material/add_comment:"):
-                if new_q.strip():
-                    patient.setdefault("doctor_questions", []).append(new_q.strip())
+                safe_q = sanitize_plain_text(new_q, max_len=300)
+                if safe_q:
+                    if actor is not None:
+                        authorize_action(actor, patient, "add_doctor_questions")
+                    patient.setdefault("doctor_questions", []).append(safe_q)
                     patient.setdefault("timeline_events", []).append(
                         {
                             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
                             "category": "question",
                             "title": "Patient added question for doctor",
-                            "detail": new_q.strip(),
+                            "detail": safe_q,
                         }
                     )
                     st.rerun()
 
 
-def _render_symptom_checkin(patient: dict[str, Any], lang: str) -> None:
+def _render_symptom_checkin(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:
     st.subheader(t("nav_symptoms", lang), icon=":material/monitor_heart:")
     st.caption(
         "Tell CareLoop how you are feeling. If you have chest pain, trouble breathing, or fainting, call 108 / 112 immediately."
@@ -300,6 +338,7 @@ def _render_symptom_checkin(patient: dict[str, Any], lang: str) -> None:
         notes = st.text_input(
             t("symptom_notes_label", lang),
             placeholder="e.g., Felt dizzy after standing up in the evening",
+            max_chars=300,
             key="pat_sym_notes",
         )
         audio_note = st.audio_input(
@@ -309,9 +348,12 @@ def _render_symptom_checkin(patient: dict[str, Any], lang: str) -> None:
         submitted = st.form_submit_button(t("symptom_submit_btn", lang), type="primary", icon=":material/send:")
 
     if submitted:
+        if actor is not None:
+            authorize_action(actor, patient, "report_symptoms")
         ts = datetime.now().strftime("%Y-%m-%d %H:%M")
         voice_suffix = " (voice note attached)" if audio_note is not None else ""
         label_en = symptom_label(code, "en")
+        safe_notes = sanitize_plain_text(notes, max_len=300) or "Logged via patient check-in."
         entry = {
             "symptom_id": f"sym_{len(patient.get('symptom_logs', [])) + 1}",
             "code": code,
@@ -319,7 +361,7 @@ def _render_symptom_checkin(patient: dict[str, Any], lang: str) -> None:
             "severity": severity or "moderate",
             "timestamp": ts,
             "reported_by": "patient",
-            "notes": (notes.strip() or "Logged via patient check-in.") + voice_suffix,
+            "notes": safe_notes + voice_suffix,
         }
         patient.setdefault("symptom_logs", []).append(entry)
         patient.setdefault("timeline_events", []).append(
@@ -336,4 +378,6 @@ def _render_symptom_checkin(patient: dict[str, Any], lang: str) -> None:
     if patient.get("symptom_logs"):
         st.markdown("**Recent symptom log:**")
         for sym in reversed(patient["symptom_logs"][-5:]):
-            st.caption(f"• {sym['timestamp']} — **{sym['label']}** ({sym['severity']}) — {sym.get('notes', '')}")
+            st.caption(
+                f"• {sym['timestamp']} — **{sym['label']}** ({sym['severity']}) — {sanitize_plain_text(sym.get('notes', ''), 200)}"
+            )

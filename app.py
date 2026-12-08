@@ -1,4 +1,4 @@
-"""CareLoop: Agentic Recovery Guardian — Streamlit Application Entrypoint."""
+"""CareLoop: Agentic Recovery Guardian — Hardened Streamlit Application Entrypoint."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 import streamlit as st
 
 from agents.care_coordinator_agent import CareCoordinatorAgent
+from core.authz import authorize_action, build_demo_actor
 from core.language import t
 from ui.caregiver_view import render_caregiver_view
 from ui.components import render_activity_feed, render_notification_center
@@ -31,12 +32,13 @@ init_session_state()
 apply_accessibility_theme()
 
 selected_role, active_patient, lang = render_sidebar()
+actor = build_demo_actor(selected_role, active_patient)
+
 render_hero_and_disclaimer(lang=lang)
 
 coordinator = CareCoordinatorAgent()
 rules = st.session_state["safety_rules"]
 
-# Run Guardian cycle on current patient state so all feeds, triage, alerts, and handoff stay live
 cycle = coordinator.run_guardian_cycle(
     patient=active_patient,
     rules=rules,
@@ -45,7 +47,6 @@ cycle = coordinator.run_guardian_cycle(
     extra_entries=st.session_state.get("extra_activity_entries"),
 )
 
-# Top status summary strip for instant recovery situational awareness
 adherence = cycle.sentinel.adherence
 triage = cycle.sentinel.triage
 risk_badge_cfg = {
@@ -58,7 +59,11 @@ with st.container(border=True, key="careloop_status_strip"):
     with st.container(horizontal=True, vertical_alignment="center"):
         st.badge(risk_badge_cfg[2], icon=risk_badge_cfg[1], color=risk_badge_cfg[0])
         st.badge(f"Adherence: {adherence.adherence_pct:.0f}%", icon=":material/medication:", color="blue")
-        st.badge(f"Care gaps: {len(cycle.sentinel.care_gaps)}", icon=":material/fact_check:", color="orange" if cycle.sentinel.care_gaps else "green")
+        st.badge(
+            f"Care gaps: {len(cycle.sentinel.care_gaps)}",
+            icon=":material/fact_check:",
+            color="orange" if cycle.sentinel.care_gaps else "green",
+        )
         if st.button(t("run_agent_btn", lang), type="primary", icon=":material/shield:"):
             st.toast("CareLoop Guardian re-checked medications, symptoms, and care gaps.")
             st.rerun()
@@ -70,12 +75,18 @@ with st.container(border=True, key="careloop_status_strip"):
 main_col, agent_col = st.columns([1.65, 1.0], gap="large")
 
 with main_col:
-    if selected_role == "Patient view":
-        render_patient_view(active_patient, cycle, coordinator, rules, lang)
-    elif selected_role == "Caregiver view":
-        render_caregiver_view(active_patient, cycle, coordinator, rules, lang)
-    else:
-        render_doctor_view(active_patient, cycle, lang)
+    try:
+        if selected_role == "Patient view":
+            authorize_action(actor, active_patient, "view_plain_recovery_plan")
+            render_patient_view(active_patient, cycle, coordinator, rules, lang, actor=actor)
+        elif selected_role == "Caregiver view":
+            authorize_action(actor, active_patient, "view_care_tasks")
+            render_caregiver_view(active_patient, cycle, coordinator, rules, lang, actor=actor)
+        else:
+            authorize_action(actor, active_patient, "view_clinical_handoff")
+            render_doctor_view(active_patient, cycle, lang, actor=actor)
+    except PermissionError as auth_err:
+        st.error(str(auth_err), title="Access denied", icon=":material/lock:")
 
 with agent_col:
     agent_tabs = st.segmented_control(
