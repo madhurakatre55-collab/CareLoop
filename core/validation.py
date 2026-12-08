@@ -14,6 +14,9 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _PHONE_RE = re.compile(r"(?:\+?\d[\d\s\-]{8,14}\d)")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _ID_DIGITS_RE = re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_NON_DIGIT_RE = re.compile(r"\D")
 
 _SECRET_RE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
@@ -56,11 +59,44 @@ def sanitize_markdown_text(value: str, max_len: int = 300) -> str:
 
 
 def redact_pii(text: str) -> str:
-    """Mask phone numbers, email addresses, and 12-digit ID numbers prior to cloud AI transmission."""
+    """Mask phone numbers, email addresses, and government IDs prior to cloud AI transmission."""
     masked = _EMAIL_RE.sub("[REDACTED_EMAIL]", text or "")
     masked = _ID_DIGITS_RE.sub("[REDACTED_ID]", masked)
+    masked = _SSN_RE.sub("[REDACTED_ID]", masked)
+    masked = _PAN_RE.sub("[REDACTED_ID]", masked)
     masked = _PHONE_RE.sub("[REDACTED_PHONE]", masked)
     return masked
+
+
+def mask_sensitive_identifiers(text: str) -> str:
+    """Mask phone numbers, emails, and government IDs for safe UI display and handoff exports."""
+    val = scrub_secrets(text or "")
+    val = _EMAIL_RE.sub(
+        lambda m: f"{m.group(0)[0]}***@***.{m.group(0).rsplit('.', 1)[-1]}",
+        val,
+    )
+    val = _ID_DIGITS_RE.sub(lambda m: f"****-****-{_NON_DIGIT_RE.sub('', m.group(0))[-4:]}", val)
+    val = _SSN_RE.sub(lambda m: f"***-**-{m.group(0)[-4:]}", val)
+    val = _PAN_RE.sub(lambda m: f"*****{m.group(0)[-4:]}", val)
+    val = _PHONE_RE.sub(lambda m: f"***-**{_NON_DIGIT_RE.sub('', m.group(0))[-2:]}", val)
+    return val
+
+
+def mask_person_initials(name: str) -> str:
+    """Convert a full person name into minimal initials (e.g. 'Ramesh Kulkarni' -> 'R. K.')."""
+    parts = [p.strip() for p in (name or "").split() if p.strip()]
+    if not parts:
+        return "Session Patient"
+    return " ".join(f"{p[0].upper()}." for p in parts[:3])
+
+
+def mask_emergency_contact_display(name: str, relationship: str = "", channel: str = "") -> str:
+    """Mask emergency contact name and communication channel for safe UI rendering."""
+    masked_name = mask_person_initials(name)
+    clean_rel = sanitize_plain_text(relationship, max_len=40)
+    clean_chan = mask_sensitive_identifiers(sanitize_plain_text(channel, max_len=60)) if channel else "In-app circle"
+    rel_part = f" ({clean_rel})" if clean_rel else ""
+    return f"{masked_name}{rel_part} — {clean_chan}"
 
 
 def validate_bp(bp_str: str) -> str:
