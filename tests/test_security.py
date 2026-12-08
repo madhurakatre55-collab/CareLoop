@@ -78,6 +78,15 @@ from core.ingestion import (
     sanitize_filename,
 )
 from core.recovery_plan import apply_extracted_record, confirm_staged_extraction_item
+from core.session_state import (
+    SESSION_KEY_INVENTORY,
+    assert_safe_session_value,
+    clear_careloop_session_state,
+    expire_stale_session_if_needed,
+    load_active_patient_into_session,
+    set_validated_session_value,
+    validate_and_repair_session_state,
+)
 from core.storage import (
     delete_encrypted_session_state,
     load_encrypted_session_state,
@@ -481,7 +490,7 @@ def test_sec_07b_ui_identity_lock_blocks_cross_patient_idor() -> None:
 def test_sec_08_session_isolation_and_non_phi_share_links() -> None:
     at1 = AppTest.from_file(APP_PATH, default_timeout=30).run()
     at2 = AppTest.from_file(APP_PATH, default_timeout=30).run()
-    assert at1.session_state["session_id"] != at2.session_state["session_id"]
+    assert at1.session_state["careloop_session_id"] != at2.session_state["careloop_session_id"]
 
     brief = {
         "patient_id": "pat_ramesh_01",
@@ -1230,7 +1239,8 @@ def test_sec_27_no_raw_json_by_default_and_failed_extraction_recovery(monkeypatc
     at.text_area(key="pat_pasted_note").input("Discharge note: Tab Metformin 500 mg after meals.")
     [b for b in at.button if "Analyze" in (b.label or "")][0].click().run()
     assert not at.exception
-    assert at.session_state["failed_extraction_recovery"] is not None
+    rec_note = at.session_state["careloop_recovery_note"]
+    assert isinstance(rec_note, dict) and "raw_bytes" not in rec_note and rec_note.get("text_preview")
     assert any("Recovery option" in (w.title or "") for w in at.warning)
     assert any("Retry extraction" in (b.label or "") for b in at.button)
     assert any("Discard temporary upload" in (b.label or "") for b in at.button)
@@ -1300,34 +1310,130 @@ def test_sec_29_delete_my_data_clear_session_and_privacy_notice() -> None:
     assert "privacy notice" in info_text.lower() and "delete my data" in info_text.lower()
 
     # Clear Session wipes transient state/consents and rotates session ID while keeping demo ready
-    sid_initial = at.session_state["session_id"]
+    sid_initial = at.session_state["careloop_session_id"]
     at.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
     at.checkbox(key="cloud_ai_consent").check().run()
     clear_btns = [b for b in at.sidebar.button if b.label == "Clear Session"]
     assert clear_btns
     clear_btns[0].click().run()
     assert not at.exception
-    assert at.session_state["session_id"] != sid_initial
+    assert at.session_state["careloop_session_id"] != sid_initial
     assert at.session_state["cloud_ai_consent"] is False
 
     # Delete My Data clears all medical data, uploads, logs, adherence, symptoms, handoffs & session state
-    sid_before_del = at.session_state["session_id"]
+    sid_before_del = at.session_state["careloop_session_id"]
     del_btns = [b for b in at.sidebar.button if b.label == "Delete My Data"]
     assert del_btns
     del_btns[0].click().run()
     assert not at.exception
-    assert at.session_state["session_id"] != sid_before_del
-    assert list(at.session_state["patients_by_id"].keys()) == ["cleared_session"]
-    cleared = at.session_state["patients_by_id"]["cleared_session"]
-    assert cleared["medications"] == []
-    assert cleared["allergies"] == []
-    assert cleared["dose_schedule"] == []
-    assert cleared["timeline_events"] == []
-    assert cleared["symptom_logs"] == []
-    assert cleared["doctor_questions"] == []
-    assert cleared["clinician_drafts"] == []
-    assert cleared["pending_extraction_confirmations"] == []
-    assert at.session_state["failed_extraction_recovery"] is None
-    assert at.session_state["last_extraction_debug"] is None
-    assert at.session_state["extra_activity_entries"] == []
-    assert at.session_state["session_uploaded_bytes"] == 0
+    assert at.session_state["careloop_session_id"] != sid_before_del
+    cleared_profile = at.session_state["careloop_patient_profile"]
+    assert cleared_profile["patient_id"] == "cleared_session"
+    assert cleared_profile["allergies"] == []
+    assert cleared_profile["symptom_logs"] == []
+    assert cleared_profile["doctor_questions"] == []
+    assert at.session_state["careloop_medications"] == {"items": [], "pending_confirmations": []}
+    assert at.session_state["careloop_adherence"]["dose_schedule"] == []
+    assert at.session_state["careloop_timeline"] == []
+    assert at.session_state["careloop_handoff"]["clinician_drafts"] == []
+    assert at.session_state["careloop_recovery_note"] is None
+    assert at.session_state["careloop_extraction_debug"] is None
+    assert at.session_state["careloop_ai_activity"] == []
+    assert at.session_state["careloop_uploaded_bytes"] == 0
+
+
+# 30. Session-state inventory, validation, anti-pickle/secret guards, expiry & user isolation
+def test_sec_30_session_state_inventory_validation_expiry_isolation_and_clear() -> None:
+    allowed_classes = {"Public", "Sensitive", "Temporary", "Authentication-related", "AI-generated"}
+    assert SESSION_KEY_INVENTORY
+    for key_name, meta in SESSION_KEY_INVENTORY.items():
+        assert meta["classification"] in allowed_classes, key_name
+
+    # Required namespaced session keys exist & forbidden keys never appear
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    assert not at.exception
+    for req_key in (
+        "careloop_session_id",
+        "careloop_session_created_at",
+        "careloop_last_activity_at",
+        "careloop_patient_profile",
+        "careloop_timeline",
+        "careloop_medications",
+        "careloop_adherence",
+        "careloop_notifications",
+        "careloop_handoff",
+    ):
+        assert req_key in at.session_state
+    for forbidden_key in ("state_fernet_key", "patients_by_id", "safety_rules", "GEMINI_API_KEY", "api_key"):
+        assert forbidden_key not in at.session_state
+    # Only the active demo user is held in session state
+    assert at.session_state["careloop_patient_profile"]["patient_id"] == "pat_ramesh_01"
+
+    # Validation rejects secrets, raw bytes, executables, non-builtins & deserialization markers
+    fake_api = _mock_gemini_key("SessionTest")
+    for bad_key, bad_val in (
+        ("api_key", "anything"),
+        ("state_fernet_key", "abc"),
+        ("careloop_toast", fake_api),
+        ("careloop_toast", b"\x80\x04pickle_bytes"),
+        ("careloop_toast", lambda: 42),
+        ("careloop_recovery_note", {"raw_bytes": b"secret"}),
+        ("careloop_toast", "__reduce__ exploit !!python/object"),
+        ("careloop_patient_profile", object()),
+    ):
+        with pytest.raises(ValueError):
+            assert_safe_session_value(bad_key, bad_val)
+
+    # Corrupted/tampered session state repairs cleanly on validation pass
+    mock_state: dict[str, object] = {
+        "state_fernet_key": "injected",
+        "patients_by_id": {"x": {}},
+        "careloop_uploaded_bytes": -50,
+        "careloop_timeline": "not_a_list",
+        "lang": "zz",
+        "active_role": "SuperAdmin",
+        "careloop_pinned_actor": {"actor_id": "", "role_key": "admin"},
+    }
+    validate_and_repair_session_state(mock_state)
+    assert "state_fernet_key" not in mock_state and "patients_by_id" not in mock_state
+    assert mock_state["careloop_uploaded_bytes"] == 0
+    assert mock_state["careloop_timeline"] == []
+    assert mock_state["lang"] == "en" and mock_state["active_role"] == "Patient view"
+    assert mock_state["careloop_pinned_actor"] is None
+
+    # Session expiry clears stale state cleanly
+    ramesh = load_demo_patients()[0]
+    exp_state: dict[str, object] = {}
+    set_validated_session_value(exp_state, "careloop_session_id", "s_exp_test_123456")
+    set_validated_session_value(exp_state, "careloop_session_created_at", 1000.0)
+    set_validated_session_value(exp_state, "careloop_last_activity_at", 1000.0)
+    load_active_patient_into_session(exp_state, ramesh)
+    assert expire_stale_session_if_needed(exp_state, now_ts=1100.0, idle_ttl_seconds=1800) is False
+    assert "careloop_patient_profile" in exp_state
+    assert expire_stale_session_if_needed(exp_state, now_ts=4000.0, idle_ttl_seconds=1800) is True
+    assert [k for k in exp_state if str(k).startswith("careloop_")] == []
+
+    # Switching demo users prevents state/consent/question/upload leakage between users
+    at_iso = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    at_iso.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_documents").run()
+    at_iso.checkbox(key="cloud_ai_consent").check().run()
+    at_iso.segmented_control(key="pat_subnav_pat_ramesh_01").set_value("nav_overview").run()
+    at_iso.text_input(key="pat_new_question_input").input("Confidential Ramesh question 999")
+    [b for b in at_iso.button if "Save" in (b.label or "")][0].click().run()
+    assert not at_iso.exception
+    assert "Confidential Ramesh question 999" in str(at_iso.session_state["careloop_patient_profile"].get("doctor_questions", []))
+
+    at_iso.sidebar.selectbox(key="active_patient_id").set_value("pat_sunita_02").run()
+    assert not at_iso.exception
+    sunita_prof = at_iso.session_state["careloop_patient_profile"]
+    assert sunita_prof["patient_id"] == "pat_sunita_02"
+    assert "Confidential Ramesh question 999" not in str(sunita_prof.get("doctor_questions", []))
+    assert at_iso.session_state["cloud_ai_consent"] is False
+    assert at_iso.session_state["careloop_uploaded_bytes"] == 0
+    assert at_iso.session_state["careloop_ai_activity"] == []
+    assert at_iso.session_state["careloop_recovery_note"] is None
+
+    # Direct clear_careloop_session_state wipes ALL CareLoop keys completely
+    removed = clear_careloop_session_state(exp_state := {"careloop_patient_profile": {"patient_id": "pat_ramesh_01"}, "pat_tmp": "x", "lang": "en"})
+    assert removed == 3
+    assert exp_state == {}
