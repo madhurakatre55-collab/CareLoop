@@ -1,4 +1,5 @@
 {
+  "synthetic_demo_only": true,
   "patients": [
     {
       "patient_id": "pat_ramesh_01",
@@ -18,7 +19,7 @@
         "patient_actor_id": "usr_pat_ramesh",
         "caregiver_name": "Priya Kulkarni (Daughter)",
         "caregiver_actor_id": "usr_cg_priya",
-        "caregiver_phone_label": "+91-98XXX-XX410 (Simulated in-app)",
+        "caregiver_phone_label": "Simulated in-app caregiver channel",
         "clinician_name": "Dr. Aniruddha Gokhale (Cardiology)",
         "clinician_actor_id": "usr_doc_gokhale",
         "rbac_policy": {
@@ -425,7 +426,7 @@
         "patient_actor_id": "usr_pat_sunita",
         "caregiver_name": "Vivek Deshmukh (Son)",
         "caregiver_actor_id": "usr_cg_vivek",
-        "caregiver_phone_label": "+91-97XXX-XX208 (Simulated in-app)",
+        "caregiver_phone_label": "Simulated in-app caregiver channel",
         "clinician_name": "Dr. Meenal Joshi (Orthopedics)",
         "clinician_actor_id": "usr_doc_joshi",
         "rbac_policy": {
@@ -666,7 +667,7 @@
         "patient_actor_id": "usr_pat_aarav",
         "caregiver_name": "Neha Patil (Spouse)",
         "caregiver_actor_id": "usr_cg_neha",
-        "caregiver_phone_label": "+91-99XXX-XX112 (Simulated in-app)",
+        "caregiver_phone_label": "Simulated in-app caregiver channel",
         "clinician_name": "Dr. R. Deshpande (Pulmonology)",
         "clinician_actor_id": "usr_doc_deshpande",
         "rbac_policy": {

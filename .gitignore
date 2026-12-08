@@ -12,6 +12,7 @@ ENV/
 # Environment variables & Streamlit secrets
 .env
 .env.*
+*.env
 !.env.example
 .streamlit/secrets.toml
 
@@ -20,9 +21,23 @@ ENV/
 *.key
 *.p12
 *.enc
-data/local_state.json
-data/*_state*.json
+*.tmp
+*.bak
 *.log
+
+# Uploaded files, generated exports & local runtime data
+uploads/
+data/uploads/
+exports/
+data/exports/
+*_handoff_brief.md
+*_handoff_brief.json
+handoff_*.md
+handoff_*.json
+data/local_state.json
+data/local_*.json
+data/*_state*.json
+.careloop_runtime/
 
 # Testing & caches
 .pytest_cache/
