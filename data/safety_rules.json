@@ -1,0 +1,172 @@
+{
+  "version": "1.0.0",
+  "non_medical_device_notice": "CareLoop is a recovery support prototype, not a medical device. It never diagnoses, changes doses, stops or starts medicines, or replaces doctors, pharmacists, nurses, or emergency services.",
+  "allergy_rules": [
+    {
+      "rule_id": "ALLERGY_PENICILLIN",
+      "allergen": "penicillin",
+      "aliases": ["penicillin", "penicillins", "beta-lactam (penicillin)"],
+      "conflicting_drugs": [
+        "amoxicillin",
+        "amoxicillin-clavulanate",
+        "amoxicillin clavulanate",
+        "augmentin",
+        "ampicillin",
+        "piperacillin",
+        "tazobactam",
+        "cloxacillin",
+        "dicloxacillin",
+        "penicillin"
+      ],
+      "severity": "high",
+      "title": "Potential penicillin allergy conflict",
+      "recommended_action": "Do not take or alter any medicine independently. Contact your discharging doctor or pharmacist immediately for human clinical review."
+    },
+    {
+      "rule_id": "ALLERGY_SULFA",
+      "allergen": "sulfa",
+      "aliases": ["sulfa", "sulfonamide", "sulfonamides", "bactrim", "septran"],
+      "conflicting_drugs": [
+        "sulfamethoxazole",
+        "trimethoprim-sulfamethoxazole",
+        "cotrimoxazole",
+        "bactrim",
+        "septran",
+        "sulfasalazine"
+      ],
+      "severity": "high",
+      "title": "Potential sulfonamide allergy conflict",
+      "recommended_action": "Hold for immediate pharmacist or physician review before taking the flagged antibiotic."
+    },
+    {
+      "rule_id": "ALLERGY_NSAID",
+      "allergen": "nsaid",
+      "aliases": ["nsaid", "ibuprofen", "diclofenac", "aspirin hypersensitivity"],
+      "conflicting_drugs": [
+        "ibuprofen",
+        "diclofenac",
+        "naproxen",
+        "aceclofenac",
+        "ketorolac",
+        "etoricoxib",
+        "mefenamic acid"
+      ],
+      "severity": "high",
+      "title": "Potential NSAID sensitivity conflict",
+      "recommended_action": "Request urgent prescriber/pharmacist verification before administering NSAID pain relievers."
+    },
+    {
+      "rule_id": "ALLERGY_CEPHALOSPORIN",
+      "allergen": "cephalosporin",
+      "aliases": ["cephalosporin", "cefixime", "ceftriaxone", "cephalexin"],
+      "conflicting_drugs": [
+        "cefixime",
+        "ceftriaxone",
+        "cefuroxime",
+        "cephalexin",
+        "cefpodoxime",
+        "cefazolin"
+      ],
+      "severity": "high",
+      "title": "Potential cephalosporin allergy conflict",
+      "recommended_action": "Escalate to prescribing clinician for alternative confirmation."
+    }
+  ],
+  "drug_classes": {
+    "nsaid": [
+      "ibuprofen",
+      "diclofenac",
+      "naproxen",
+      "aceclofenac",
+      "ketorolac",
+      "etoricoxib"
+    ],
+    "statin": [
+      "atorvastatin",
+      "rosuvastatin",
+      "simvastatin",
+      "pravastatin"
+    ],
+    "ppi": [
+      "pantoprazole",
+      "omeprazole",
+      "rabeprazole",
+      "esomeprazole"
+    ],
+    "biguanide": [
+      "metformin"
+    ],
+    "ace_inhibitor": [
+      "ramipril",
+      "enalapril",
+      "lisinopril",
+      "perindopril"
+    ],
+    "anticoagulant": [
+      "apixaban",
+      "rivaroxaban",
+      "enoxaparin",
+      "warfarin",
+      "dabigatran"
+    ],
+    "antiplatelet": [
+      "aspirin",
+      "clopidogrel",
+      "prasugrel",
+      "ticagrelor"
+    ]
+  },
+  "interaction_rules": [
+    {
+      "rule_id": "BLEEDING_NSAID_ANTICOAGULANT",
+      "class_a": "nsaid",
+      "class_b": "anticoagulant",
+      "severity": "high",
+      "title": "Bleeding risk check: NSAID with blood thinner",
+      "description": "Combining an NSAID pain medicine with an anticoagulant can increase bleeding risk.",
+      "recommended_action": "Ask your doctor or pharmacist before taking any NSAID alongside blood thinners."
+    },
+    {
+      "rule_id": "BLEEDING_NSAID_ANTIPLATELET",
+      "class_a": "nsaid",
+      "class_b": "antiplatelet",
+      "severity": "medium",
+      "title": "Stomach and bleeding check: NSAID with antiplatelet",
+      "description": "NSAIDs taken with aspirin or clopidogrel can irritate the stomach lining and increase bleeding risk.",
+      "recommended_action": "Clarify pain-relief options with your doctor before combining these medicines."
+    }
+  ],
+  "symptom_red_flags": [
+    "chest_pain",
+    "shortness_of_breath",
+    "fainting",
+    "severe_bleeding",
+    "facial_droop_or_slurred_speech",
+    "one_sided_weakness"
+  ],
+  "symptom_yellow_flags": [
+    "dizziness",
+    "sweating_or_shakiness",
+    "confusion",
+    "fever",
+    "wound_redness_or_oozing",
+    "calf_swelling",
+    "dark_stools",
+    "persistent_vomiting"
+  ],
+  "thresholds": {
+    "repeated_yellow_symptom_count": 2,
+    "missed_dose_alert_count": 1,
+    "followup_booking_warning_days": 4,
+    "adherence_caution_percent": 80
+  },
+  "prohibited_claims": [
+    "diagnose",
+    "change prescribed dose",
+    "stop medicine",
+    "start medicine",
+    "autonomous clinical decision",
+    "prevented readmission",
+    "definitive medical advice"
+  ]
+}

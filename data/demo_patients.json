@@ -1,0 +1,792 @@
+{
+  "patients": [
+    {
+      "patient_id": "pat_ramesh_01",
+      "name": "Ramesh Kulkarni",
+      "age": 64,
+      "sex": "Male",
+      "preferred_language": "en",
+      "discharge_date": "2026-12-05",
+      "hospital_name": "Sahyadri Heart & Multispecialty Hospital, Pune",
+      "primary_condition_clinical": "Post-NSTEMI s/p PCI (DES to LAD), Type 2 Diabetes Mellitus, Hypertension",
+      "primary_condition_plain": {
+        "en": "Recovering at home after a heart stent procedure and managing blood sugar and blood pressure.",
+        "hi": "हार्ट स्टेंट प्रक्रिया के बाद घर पर स्वास्थ्य लाभ, साथ ही शुगर और ब्लड प्रेशर का नियंत्रण।",
+        "mr": "हार्ट स्टेंट प्रक्रियेनंतर घरी विश्रांती आणि साखर व रक्तदाबाचे नियंत्रण."
+      },
+      "care_circle": {
+        "patient_actor_id": "usr_pat_ramesh",
+        "caregiver_name": "Priya Kulkarni (Daughter)",
+        "caregiver_actor_id": "usr_cg_priya",
+        "caregiver_phone_label": "+91-98XXX-XX410 (Simulated in-app)",
+        "clinician_name": "Dr. Aniruddha Gokhale (Cardiology)",
+        "clinician_actor_id": "usr_doc_gokhale",
+        "rbac_policy": {
+          "patient": ["read_plan", "log_dose", "log_symptom", "upload_document", "add_question"],
+          "caregiver": ["read_plan", "log_dose_for_patient", "log_symptom", "upload_document", "prepare_doctor_update", "view_care_gaps"],
+          "doctor": ["read_handoff", "review_drafts", "approve_escalation_note", "add_clinician_note"]
+        }
+      },
+      "allergies": [
+        {
+          "allergen": "Penicillin",
+          "reaction": "Severe generalized hives and lip swelling (documented 2024)",
+          "severity": "high",
+          "source": "Prior Outpatient Prescription (2024-08-14)"
+        }
+      ],
+      "medications": [
+        {
+          "med_id": "med_metformin",
+          "clinical_name": "Metformin 500 mg",
+          "clinical_regimen": "500 mg BD after meals",
+          "drug_class": "biguanide",
+          "source_doc": "Hospital Discharge Summary (2026-12-05)",
+          "plain_schedule": {
+            "en": "After breakfast and dinner: Take 1 diabetes tablet with food.",
+            "hi": "नाश्ते और रात के खाने के बाद: भोजन के साथ शुगर की 1 गोली लें।",
+            "mr": "नाश्त्यानंतर आणि रात्रीच्या जेवणानंतर: अन्नासोबत मधुमेहाची १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Helps keep your blood sugar steady while your heart heals.",
+            "hi": "आपके दिल के ठीक होने के दौरान ब्लड शुगर को संतुलित रखने में मदद करता है।",
+            "mr": "हृदय बरे होत असताना रक्तातील साखर स्थिर ठेवण्यास मदत करते."
+          },
+          "warning": {
+            "en": "Tell your doctor if you feel very weak, confused, sweaty, or shaky.",
+            "hi": "यदि आपको बहुत कमजोरी, भ्रम, पसीना या कंपकंपी महसूस हो तो डॉक्टर को बताएं।",
+            "mr": "खूप अशक्तपणा, गोंधळ, घाम किंवा थरथर वाटल्यास डॉक्टरांना कळवा."
+          },
+          "times": ["08:30", "20:30"],
+          "critical": true
+        },
+        {
+          "med_id": "med_aspirin",
+          "clinical_name": "Aspirin 75 mg",
+          "clinical_regimen": "75 mg OD after lunch",
+          "drug_class": "antiplatelet",
+          "source_doc": "Hospital Discharge Summary (2026-12-05)",
+          "plain_schedule": {
+            "en": "After lunch: Take 1 heart-protection blood-thinner tablet.",
+            "hi": "दोपहर के खाने के बाद: दिल की सुरक्षा वाली खून पतला करने की 1 गोली लें।",
+            "mr": "दुपारच्या जेवणानंतर: हृदयाच्या संरक्षणाची रक्त पातळ करणारी १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Keeps blood flowing smoothly through your new heart stent.",
+            "hi": "आपके नए हार्ट स्टेंट में रक्त प्रवाह को सुचारू रखने में मदद करता है।",
+            "mr": "तुमच्या नवीन हार्ट स्टेंटमधून रक्तप्रवाह सुरळीत राहण्यास मदत करते."
+          },
+          "warning": {
+            "en": "Seek care right away for black stools, coughing blood, or unusual bleeding.",
+            "hi": "काला मल, खांसी में खून या असामान्य रक्तस्राव होने पर तुरंत डॉक्टर से संपर्क करें।",
+            "mr": "काळी शौच, खोकल्यातून रक्त किंवा असामान्य रक्तस्त्राव झाल्यास तातडीने डॉक्टरांना भेटा."
+          },
+          "times": ["13:30"],
+          "critical": true
+        },
+        {
+          "med_id": "med_clopidogrel",
+          "clinical_name": "Clopidogrel 75 mg",
+          "clinical_regimen": "75 mg OD after lunch",
+          "drug_class": "antiplatelet",
+          "source_doc": "Hospital Discharge Summary (2026-12-05)",
+          "plain_schedule": {
+            "en": "After lunch: Take 1 stent-protection tablet (along with your lunch aspirin).",
+            "hi": "दोपहर के खाने के बाद: स्टेंट की सुरक्षा की 1 गोली लें (दोपहर की एस्पिरिन के साथ)।",
+            "mr": "दुपारच्या जेवणानंतर: स्टेंट संरक्षणाची १ गोळी घ्या (दुपारच्या अ‍ॅस्पिरिनसोबत)."
+          },
+          "why": {
+            "en": "Works together with Aspirin to keep the heart stent open and safe.",
+            "hi": "एस्पिरिन के साथ मिलकर हार्ट स्टेंट को खुला और सुरक्षित रखने में मदद करता है।",
+            "mr": "हार्ट स्टेंट खुला आणि सुरक्षित ठेवण्यासाठी अ‍ॅस्पिरिनसोबत काम करते."
+          },
+          "warning": {
+            "en": "Never skip without calling your cardiologist; report unexplained bruising or bleeding.",
+            "hi": "अपने हृदय रोग विशेषज्ञ से पूछे बिना इसे न छोड़ें; बिना कारण नील पड़ने या खून बहने पर बताएं।",
+            "mr": "कार्डिओलॉजिस्टला विचारल्याशिवाय गोळी चुकवू नका; न कळता जखम किंवा रक्तस्त्राव झाल्यास कळवा."
+          },
+          "times": ["13:30"],
+          "critical": true
+        },
+        {
+          "med_id": "med_atorvastatin",
+          "clinical_name": "Atorvastatin 40 mg",
+          "clinical_regimen": "40 mg HS at bedtime",
+          "drug_class": "statin",
+          "source_doc": "Hospital Discharge Summary (2026-12-05)",
+          "plain_schedule": {
+            "en": "At bedtime: Take 1 cholesterol tablet with water.",
+            "hi": "सोने से पहले: पानी के साथ कोलेस्ट्रॉल की 1 गोली लें।",
+            "mr": "झोपण्यापूर्वी: पाण्यासोबत कोलेस्ट्रॉलची १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Protects blood vessels and lowers artery plaque buildup.",
+            "hi": "रक्त वाहिकाओं की रक्षा करता है और धमनियों में जमाव कम करता है।",
+            "mr": "रक्तवाहिन्यांचे संरक्षण करते आणि नसांमधील अडथळा कमी करते."
+          },
+          "warning": {
+            "en": "Tell your doctor if you notice new severe muscle pain or dark urine.",
+            "hi": "यदि मांसपेशियों में तेज दर्द या गहरे रंग का पेशाब दिखे तो डॉक्टर को बताएं।",
+            "mr": "स्नायूंमध्ये तीव्र वेदना किंवा गडद रंगाची लघवी दिसल्यास डॉक्टरांना सांगा."
+          },
+          "times": ["22:00"],
+          "critical": false
+        },
+        {
+          "med_id": "med_ramipril",
+          "clinical_name": "Ramipril 2.5 mg",
+          "clinical_regimen": "2.5 mg OD morning",
+          "drug_class": "ace_inhibitor",
+          "source_doc": "Hospital Discharge Summary (2026-12-05)",
+          "plain_schedule": {
+            "en": "Morning before breakfast: Take 1 blood-pressure & heart-support tablet.",
+            "hi": "सुबह नाश्ते से पहले: ब्लड प्रेशर और हृदय सहायता की 1 गोली लें।",
+            "mr": "सकाळी नाश्त्यापूर्वी: रक्तदाब आणि हृदय सहाय्याची १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Relaxes blood vessels so your heart pumps with less strain.",
+            "hi": "रक्त वाहिकाओं को आराम देता है ताकि आपका दिल कम दबाव में काम कर सके।",
+            "mr": "रक्तवाहिन्या सैल ठेवते ज्यामुळे हृदयावर ताण कमी येतो."
+          },
+          "warning": {
+            "en": "Stand up slowly from bed; report dizziness, fainting, or a persistent dry cough.",
+            "hi": "बिस्तर से धीरे उठें; चक्कर आने, बेहोशी या लगातार सूखी खांसी होने पर बताएं।",
+            "mr": "अंथरूणातून हळू उठा; चक्कर, भोवळ किंवा सतत कोरडा खोकला आल्यास कळवा."
+          },
+          "times": ["07:30"],
+          "critical": true
+        },
+        {
+          "med_id": "med_augmentin",
+          "clinical_name": "Amoxicillin-Clavulanate 625 mg (Augmentin)",
+          "clinical_regimen": "625 mg BD x 5 days (walk-in prescription)",
+          "drug_class": "penicillin_antibiotic",
+          "source_doc": "Walk-in Clinic Note (2026-12-07)",
+          "plain_schedule": {
+            "en": "HOLD FOR REVIEW: Flagged antibiotic from walk-in clinic — check with doctor before taking.",
+            "hi": "समीक्षा के लिए रोकें: वॉक-इन क्लिनिक से मिली एंटीबायोटिक पर चेतावनी है — लेने से पहले डॉक्टर से पूछें।",
+            "mr": "तपासणीसाठी थांबवा: क्लिनिकच्या चिठ्ठीतील अँटिबायोटिकवर इशारा आहे — घेण्यापूर्वी डॉक्टरांना विचारा."
+          },
+          "why": {
+            "en": "Prescribed at a walk-in clinic for throat irritation, but conflicts with your recorded Penicillin allergy.",
+            "hi": "गले की खराश के लिए दी गई थी, लेकिन यह आपकी दर्ज पेनिसिलिन एलर्जी से टकराती है।",
+            "mr": "घशाच्या त्रासासाठी दिली होती, पण ती तुमच्या नोंदवलेल्या पेनिसिलिन अ‍ॅलर्जीशी विसंगत आहे."
+          },
+          "warning": {
+            "en": "Do not start or alter on your own; contact your doctor or pharmacist right away for review.",
+            "hi": "अपने आप शुरू या बंद न करें; समीक्षा के लिए तुरंत डॉक्टर या फार्मासिस्ट से संपर्क करें।",
+            "mr": "स्वत:हून सुरू किंवा बंद करू नका; तपासणीसाठी तातडीने डॉक्टर किंवा फार्मासिस्टशी संपर्क साधा."
+          },
+          "times": ["09:00", "21:00"],
+          "critical": true,
+          "flagged_hold": true
+        }
+      ],
+      "dose_schedule": [
+        {
+          "dose_id": "dose_ram_0730",
+          "med_id": "med_ramipril",
+          "slot_label": "Morning (07:30)",
+          "scheduled_time": "07:30",
+          "status": "taken",
+          "confirmed_by": "patient",
+          "confirmed_at": "2026-12-08 07:45",
+          "note": "Taken before breakfast"
+        },
+        {
+          "dose_id": "dose_met_0830",
+          "med_id": "med_metformin",
+          "slot_label": "Breakfast (08:30)",
+          "scheduled_time": "08:30",
+          "status": "taken",
+          "confirmed_by": "patient",
+          "confirmed_at": "2026-12-08 08:40",
+          "note": "Taken after idli breakfast"
+        },
+        {
+          "dose_id": "dose_asp_1330",
+          "med_id": "med_aspirin",
+          "slot_label": "Lunch (13:30)",
+          "scheduled_time": "13:30",
+          "status": "taken",
+          "confirmed_by": "caregiver",
+          "confirmed_at": "2026-12-08 13:45",
+          "note": "Given by Priya after lunch"
+        },
+        {
+          "dose_id": "dose_clo_1330",
+          "med_id": "med_clopidogrel",
+          "slot_label": "Lunch (13:30)",
+          "scheduled_time": "13:30",
+          "status": "taken",
+          "confirmed_by": "caregiver",
+          "confirmed_at": "2026-12-08 13:45",
+          "note": "Given together with aspirin"
+        },
+        {
+          "dose_id": "dose_met_2030",
+          "med_id": "med_metformin",
+          "slot_label": "Dinner (20:30)",
+          "scheduled_time": "20:30",
+          "status": "missed",
+          "confirmed_by": "system_check",
+          "confirmed_at": "2026-12-08 21:30",
+          "note": "Not confirmed by 9:30 PM cutoff — caregiver reminder prepared"
+        },
+        {
+          "dose_id": "dose_ato_2200",
+          "med_id": "med_atorvastatin",
+          "slot_label": "Bedtime (22:00)",
+          "scheduled_time": "22:00",
+          "status": "pending",
+          "confirmed_by": "",
+          "confirmed_at": "",
+          "note": ""
+        }
+      ],
+      "adherence_history": [
+        {"day": "Day 1 (Dec 5)", "adherence_pct": 100},
+        {"day": "Day 2 (Dec 6)", "adherence_pct": 100},
+        {"day": "Day 3 (Dec 7)", "adherence_pct": 83},
+        {"day": "Day 4 (Dec 8)", "adherence_pct": 80}
+      ],
+      "symptom_logs": [
+        {
+          "symptom_id": "sym_01",
+          "code": "dizziness",
+          "label": "Dizziness when standing up",
+          "severity": "moderate",
+          "timestamp": "2026-12-08 09:15",
+          "reported_by": "patient",
+          "notes": "Felt lightheaded for 2 minutes after morning walk."
+        },
+        {
+          "symptom_id": "sym_02",
+          "code": "dizziness",
+          "label": "Dizziness",
+          "severity": "moderate",
+          "timestamp": "2026-12-08 16:40",
+          "reported_by": "caregiver",
+          "notes": "Reported feeling dizzy again in the afternoon after sitting up."
+        }
+      ],
+      "followups": [
+        {
+          "followup_id": "fu_cardio_01",
+          "specialty": "Cardiology Post-Stent Review",
+          "clinician": "Dr. Aniruddha Gokhale",
+          "due_date": "2026-12-11",
+          "days_remaining": 3,
+          "booked": false,
+          "prep_checklist": [
+            "Carry hospital discharge summary and stent card",
+            "Bring all current medicine strips including walk-in prescription",
+            "Upload fasting HbA1c and kidney panel lab report",
+            "Note morning & evening blood pressure readings and dizziness episodes"
+          ]
+        },
+        {
+          "followup_id": "fu_diab_02",
+          "specialty": "Diabetes & Dietitian Check-in",
+          "clinician": "Dr. S. Kulkarni (Endocrinology)",
+          "due_date": "2026-12-18",
+          "days_remaining": 10,
+          "booked": true,
+          "prep_checklist": [
+            "Maintain 3-day home blood sugar log (fasting & post-meal)"
+          ]
+        }
+      ],
+      "lab_orders": [
+        {
+          "lab_id": "lab_hba1c_kft",
+          "test_name": "HbA1c, Fasting Glucose & Kidney Function (Creatinine, K+)",
+          "due_date": "2026-12-09",
+          "status": "missing",
+          "summary": "Required before Cardiology OPD follow-up; no report uploaded yet."
+        },
+        {
+          "lab_id": "lab_ecg_discharge",
+          "test_name": "Post-PCI Discharge ECG & Troponin",
+          "due_date": "2026-12-05",
+          "status": "uploaded",
+          "summary": "Baseline post-stent ECG archived at discharge."
+        }
+      ],
+      "diet_and_lifestyle": {
+        "en": [
+          "Low-salt, heart-friendly home meals; avoid pickles, papad, and fried snacks.",
+          "Eat on time before taking diabetes tablets; never skip meals.",
+          "Gentle 10–15 minute indoor walks; avoid heavy lifting (>5 kg) for 2 weeks.",
+          "Rise slowly from bed or chair if feeling lightheaded."
+        ],
+        "hi": [
+          "कम नमक वाला, दिल के लिए हल्का घर का भोजन लें; अचार, पापड़ और तला हुआ खाना टालें।",
+          "शुगर की गोली लेने से पहले समय पर भोजन करें; खाना कभी न छोड़ें।",
+          "घर के अंदर 10–15 मिनट की हल्की सैर करें; 2 सप्ताह तक भारी वजन (>5 किग्रा) न उठाएं।",
+          "चक्कर महसूस होने पर बिस्तर या कुर्सी से धीरे उठें।"
+        ],
+        "mr": [
+          "कमी मीठाचे, हृदयाला पोषक घरचे जेवण घ्या; लोणचे, पापड आणि तळलेले पदार्थ टाळा.",
+          "मधुमेहाची गोळी घेण्यापूर्वी वेळेवर जेवण करा; जेवण चुकवू नका.",
+          "घरात १०-१५ मिनिटे हळू चाला; २ आठवडे जड वजन (>५ किलो) उचलू नका.",
+          "चक्कर जाणवल्यास अंथरुणातून किंवा खुर्चीवरून हळू उठा."
+        ]
+      },
+      "warning_signs": {
+        "en": [
+          "Chest tightness, pressure, or pain spreading to arm, jaw, or back (Call emergency services 108 / 112 immediately)",
+          "Sudden shortness of breath, fainting, or severe sweating",
+          "Repeated dizziness, confusion, shakiness, or unusual bleeding/black stools (Contact doctor promptly)"
+        ],
+        "hi": [
+          "सीने में जकड़न, दबाव या बांह, जबड़े या पीठ तक फैलता दर्द (तुरंत आपातकालीन सेवा 108 / 112 पर कॉल करें)",
+          "अचानक सांस फूलना, बेहोशी या अत्यधिक पसीना आना",
+          "बार-बार चक्कर आना, भ्रम, कंपकंपी या असामान्य रक्तस्राव/काला मल (तुरंत डॉक्टर से संपर्क करें)"
+        ],
+        "mr": [
+          "छातीत जडपणा, दाब किंवा हात, जबडा किंवा पाठीत पसरणारी वेदना (तातडीने १०८ / ११२ आपत्कालीन सेवेला कॉल करा)",
+          "अचानक श्वास लागणे, भोवळ येणे किंवा खूप घाम येणे",
+          "वारंवार चक्कर येणे, गोंधळ, थरथर किंवा असामान्य रक्तस्त्राव/काळी शौच (तात्काळ डॉक्टरांशी संपर्क साधा)"
+        ]
+      },
+      "doctor_questions": [
+        "Father had mild dizziness twice today after morning walk—should we monitor blood pressure twice daily before the visit?",
+        "A walk-in clinic wrote Augmentin 625 mg for mild throat irritation, but he has a Penicillin allergy. What safe alternative should he ask for?"
+      ],
+      "timeline_events": [
+        {
+          "timestamp": "2026-12-05 11:00",
+          "category": "discharge",
+          "title": "Hospital discharge summary processed",
+          "detail": "Discharged from Sahyadri Hospital post-PCI stent; 5 core medicines, 2 follow-ups, and warning signs organized."
+        },
+        {
+          "timestamp": "2026-12-07 18:20",
+          "category": "document",
+          "title": "Walk-in clinic prescription added",
+          "detail": "Augmentin 625 mg flagged against documented Penicillin allergy from 2024 outpatient record."
+        },
+        {
+          "timestamp": "2026-12-08 09:15",
+          "category": "symptom",
+          "title": "First dizziness episode logged",
+          "detail": "Moderate dizziness after morning walk."
+        },
+        {
+          "timestamp": "2026-12-08 16:40",
+          "category": "symptom",
+          "title": "Second dizziness episode logged",
+          "detail": "Caregiver logged repeat dizziness; risk escalated from Green to Yellow."
+        },
+        {
+          "timestamp": "2026-12-08 21:30",
+          "category": "adherence",
+          "title": "Evening Metformin confirmation overdue",
+          "detail": "Not confirmed by 9:30 PM; caregiver notification queued."
+        }
+      ],
+      "clinician_drafts": [
+        {
+          "draft_id": "drf_allergy_01",
+          "title": "Human Review Required: Penicillin allergy vs. Augmentin prescription",
+          "severity": "high",
+          "status": "pending_review",
+          "created_at": "2026-12-07 18:21",
+          "draft_text": "Safety Sentinel flagged Amoxicillin-Clavulanate 625 mg (walk-in Rx) against documented Penicillin allergy (severe hives/lip swelling, 2024). CareLoop advised patient/caregiver to hold initiation and contact prescriber/cardiologist for human verification. No dose or drug was stopped autonomously.",
+          "clinician_note": ""
+        },
+        {
+          "draft_id": "drf_triage_02",
+          "title": "Clinician Escalation Draft: Repeat dizziness + missed evening Metformin",
+          "severity": "medium",
+          "status": "pending_review",
+          "created_at": "2026-12-08 21:31",
+          "draft_text": "Patient logged dizziness twice today (09:15 and 16:40) while on Ramipril 2.5 mg and DAPT; evening Metformin 500 mg unconfirmed by 21:30. Requesting clinic triage nurse/cardiologist review of home BP/glucose monitoring guidance prior to Dec 11 OPD follow-up.",
+          "clinician_note": ""
+        }
+      ]
+    },
+    {
+      "patient_id": "pat_sunita_02",
+      "name": "Sunita Deshmukh",
+      "age": 58,
+      "sex": "Female",
+      "preferred_language": "mr",
+      "discharge_date": "2026-12-06",
+      "hospital_name": "Deenanath Orthopedic Center, Pune",
+      "primary_condition_clinical": "Status post Right Total Knee Replacement (TKR), DVT prophylaxis",
+      "primary_condition_plain": {
+        "en": "Recovering at home after right knee replacement surgery with blood-clot prevention and gentle physiotherapy.",
+        "hi": "दाएं घुटने की सर्जरी के बाद घर पर स्वास्थ्य लाभ, खून के थक्के से बचाव और हल्की फिजियोथेरेपी।",
+        "mr": "उजव्या गुडघ्याच्या शस्त्रक्रियेनंतर घरी विश्रांती, रक्त गोठण्यापासून संरक्षण आणि हलकी फिजिओथेरपी."
+      },
+      "care_circle": {
+        "patient_actor_id": "usr_pat_sunita",
+        "caregiver_name": "Vivek Deshmukh (Son)",
+        "caregiver_actor_id": "usr_cg_vivek",
+        "caregiver_phone_label": "+91-97XXX-XX208 (Simulated in-app)",
+        "clinician_name": "Dr. Meenal Joshi (Orthopedics)",
+        "clinician_actor_id": "usr_doc_joshi",
+        "rbac_policy": {
+          "patient": ["read_plan", "log_dose", "log_symptom", "upload_document", "add_question"],
+          "caregiver": ["read_plan", "log_dose_for_patient", "log_symptom", "upload_document", "prepare_doctor_update", "view_care_gaps"],
+          "doctor": ["read_handoff", "review_drafts", "approve_escalation_note", "add_clinician_note"]
+        }
+      },
+      "allergies": [
+        {
+          "allergen": "NSAID",
+          "reaction": "Gastritis and facial puffiness with Diclofenac",
+          "severity": "medium",
+          "source": "Hospital Admission Sheet (2026-12-03)"
+        }
+      ],
+      "medications": [
+        {
+          "med_id": "med_apixaban",
+          "clinical_name": "Apixaban 2.5 mg",
+          "clinical_regimen": "2.5 mg BD",
+          "drug_class": "anticoagulant",
+          "source_doc": "Orthopedic Discharge Summary (2026-12-06)",
+          "plain_schedule": {
+            "en": "Morning and evening (12 hours apart): Take 1 blood-clot prevention tablet.",
+            "hi": "सुबह और शाम (12 घंटे के अंतर से): खून के थक्के से बचाव की 1 गोली लें।",
+            "mr": "सकाळी आणि संध्याकाळी (१२ तासांच्या अंतराने): रक्ताच्या गाठी टाळण्याची १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Prevents dangerous blood clots in your leg while moving less after knee surgery.",
+            "hi": "घुटने की सर्जरी के बाद कम चलने के दौरान पैरों में खतरनाक थक्के बनने से रोकता है।",
+            "mr": "गुडघ्याच्या शस्त्रक्रियेनंतर कमी हालचालीमुळे पायात रक्ताच्या गाठी होण्यापासून बचाव करते."
+          },
+          "warning": {
+            "en": "Report nosebleeds, gum bleeding, blood in urine, or sudden calf swelling.",
+            "hi": "नाक या मसूड़ों से खून आने, पेशाब में खून या अचानक पिंडली में सूजन होने पर बताएं।",
+            "mr": "नाकातून किंवा हिरड्यांमधून रक्त येणे, लघवीत रक्त किंवा पोटरीत अचानक सूज आल्यास कळवा."
+          },
+          "times": ["08:00", "20:00"],
+          "critical": true
+        },
+        {
+          "med_id": "med_paracetamol",
+          "clinical_name": "Paracetamol 650 mg",
+          "clinical_regimen": "650 mg TDS after food",
+          "drug_class": "analgesic",
+          "source_doc": "Orthopedic Discharge Summary (2026-12-06)",
+          "plain_schedule": {
+            "en": "After breakfast, lunch, and dinner: Take 1 pain-relief tablet.",
+            "hi": "नाश्ते, दोपहर और रात के खाने के बाद: दर्द निवारक की 1 गोली लें।",
+            "mr": "नाश्त्यानंतर, दुपारी आणि रात्री जेवणानंतर: वेदना कमी करण्याची १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Eases knee soreness so you can do your gentle bending exercises.",
+            "hi": "घुटने का दर्द कम करता है ताकि आप हल्का व्यायाम कर सकें।",
+            "mr": "गुडघ्याची वेदना कमी करते ज्यामुळे तुम्ही हलका व्यायाम करू शकता."
+          },
+          "warning": {
+            "en": "Do not take extra over-the-counter painkillers like ibuprofen or diclofenac.",
+            "hi": "इबुप्रोफेन या डाइक्लोफेनाक जैसी अतिरिक्त दर्द की गोलियां अपने आप न लें।",
+            "mr": "आयबुप्रोफेन किंवा डायक्लोफेनॅकसारख्या अतिरिक्त वेदनाशामक गोळ्या स्वत:हून घेऊ नका."
+          },
+          "times": ["08:30", "13:30", "20:30"],
+          "critical": false
+        },
+        {
+          "med_id": "med_pantoprazole",
+          "clinical_name": "Pantoprazole 40 mg",
+          "clinical_regimen": "40 mg OD empty stomach",
+          "drug_class": "ppi",
+          "source_doc": "Orthopedic Discharge Summary (2026-12-06)",
+          "plain_schedule": {
+            "en": "Early morning on an empty stomach: Take 1 stomach-protection capsule.",
+            "hi": "सुबह खाली पेट: पेट की सुरक्षा वाला 1 कैप्सूल लें।",
+            "mr": "सकाळी रिकाम्या पोटी: पोटाच्या संरक्षणाची १ कॅप्सूल घ्या."
+          },
+          "why": {
+            "en": "Protects your stomach lining from acidity during recovery.",
+            "hi": "रिकवरी के दौरान पेट को एसिडिटी से बचाता है।",
+            "mr": "बरे होत असताना पोटाचे अ‍ॅसिडिटीपासून संरक्षण करते."
+          },
+          "warning": {
+            "en": "Take 30 minutes before breakfast.",
+            "hi": "नाश्ते से 30 मिनट पहले लें।",
+            "mr": "नाश्त्याच्या ३० मिनिटे आधी घ्या."
+          },
+          "times": ["07:00"],
+          "critical": false
+        }
+      ],
+      "dose_schedule": [
+        {
+          "dose_id": "dose_pan_0700",
+          "med_id": "med_pantoprazole",
+          "slot_label": "Morning Empty Stomach (07:00)",
+          "scheduled_time": "07:00",
+          "status": "taken",
+          "confirmed_by": "patient",
+          "confirmed_at": "2026-12-08 07:10",
+          "note": ""
+        },
+        {
+          "dose_id": "dose_api_0800",
+          "med_id": "med_apixaban",
+          "slot_label": "Morning (08:00)",
+          "scheduled_time": "08:00",
+          "status": "taken",
+          "confirmed_by": "caregiver",
+          "confirmed_at": "2026-12-08 08:05",
+          "note": ""
+        },
+        {
+          "dose_id": "dose_pcm_0830",
+          "med_id": "med_paracetamol",
+          "slot_label": "Breakfast (08:30)",
+          "scheduled_time": "08:30",
+          "status": "taken",
+          "confirmed_by": "patient",
+          "confirmed_at": "2026-12-08 08:40",
+          "note": ""
+        },
+        {
+          "dose_id": "dose_pcm_1330",
+          "med_id": "med_paracetamol",
+          "slot_label": "Lunch (13:30)",
+          "scheduled_time": "13:30",
+          "status": "taken",
+          "confirmed_by": "patient",
+          "confirmed_at": "2026-12-08 13:45",
+          "note": ""
+        },
+        {
+          "dose_id": "dose_api_2000",
+          "med_id": "med_apixaban",
+          "slot_label": "Evening (20:00)",
+          "scheduled_time": "20:00",
+          "status": "pending",
+          "confirmed_by": "",
+          "confirmed_at": "",
+          "note": ""
+        }
+      ],
+      "adherence_history": [
+        {"day": "Day 1 (Dec 6)", "adherence_pct": 100},
+        {"day": "Day 2 (Dec 7)", "adherence_pct": 100},
+        {"day": "Day 3 (Dec 8)", "adherence_pct": 100}
+      ],
+      "symptom_logs": [
+        {
+          "symptom_id": "sym_sun_01",
+          "code": "mild_soreness",
+          "label": "Mild knee stiffness after exercise",
+          "severity": "mild",
+          "timestamp": "2026-12-08 11:00",
+          "reported_by": "patient",
+          "notes": "Icing helped reduce stiffness."
+        }
+      ],
+      "followups": [
+        {
+          "followup_id": "fu_ortho_01",
+          "specialty": "Orthopedic Wound & Staple Check",
+          "clinician": "Dr. Meenal Joshi",
+          "due_date": "2026-12-12",
+          "days_remaining": 4,
+          "booked": false,
+          "prep_checklist": [
+            "Keep dressing dry before visit",
+            "Bring physiotherapy exercise log"
+          ]
+        }
+      ],
+      "lab_orders": [
+        {
+          "lab_id": "lab_cbc_crp",
+          "test_name": "Post-Op Hemoglobin & CRP",
+          "due_date": "2026-12-10",
+          "status": "missing",
+          "summary": "Scheduled Day-5 check before wound review."
+        }
+      ],
+      "diet_and_lifestyle": {
+        "en": [
+          "Perform ankle pumps and gentle knee bends 3 times daily as shown by physiotherapist.",
+          "Use walker support on dry, clutter-free floors."
+        ],
+        "hi": [
+          "फिजियोथेरेपिस्ट के अनुसार दिन में 3 बार टखने हिलाने और घुटने मोड़ने का हल्का अभ्यास करें।",
+          "सूखे और साफ फर्श पर वॉकर के सहारे चलें।"
+        ],
+        "mr": [
+          "फिजिओथेरपिस्टने सांगितल्याप्रमाणे दिवसातून ३ वेळा घोट्याचे आणि गुडघ्याचे हलके व्यायाम करा.",
+          "कोरड्या आणि मोकळ्या फरशीवर वॉकरचा आधार घेऊन चाला."
+        ]
+      },
+      "warning_signs": {
+        "en": [
+          "Sudden chest pain or difficulty breathing (Call emergency 108 / 112)",
+          "New warmth, redness, pus at wound, or sudden calf swelling/pain"
+        ],
+        "hi": [
+          "अचानक सीने में दर्द या सांस लेने में कठिनाई (आपातकालीन 108 / 112 पर कॉल करें)",
+          "घाव पर नई गर्माहट, लालिमा, मवाद या पिंडली में अचानक सूजन/दर्द"
+        ],
+        "mr": [
+          "अचानक छातीत दुखणे किंवा श्वास घेण्यास त्रास (तातडीने १०८ / ११२ वर कॉल करा)",
+          "जखमेवर उष्णता, लालसरपणा, पू किंवा पोटरीत अचानक सूज/वेदना"
+        ]
+      },
+      "doctor_questions": [
+        "Can she use a warm compress on her thigh muscles while keeping the knee incision dry?"
+      ],
+      "timeline_events": [
+        {
+          "timestamp": "2026-12-06 14:00",
+          "category": "discharge",
+          "title": "Orthopedic discharge summary processed",
+          "detail": "3 medicines, DVT precautions, and physiotherapy plan structured."
+        }
+      ],
+      "clinician_drafts": []
+    },
+    {
+      "patient_id": "pat_aarav_03",
+      "name": "Aarav Patil",
+      "age": 34,
+      "sex": "Male",
+      "preferred_language": "hi",
+      "discharge_date": "2026-12-06",
+      "hospital_name": "Noble Care Hospital, Pune",
+      "primary_condition_clinical": "Community-Acquired Pneumonia (recovering, afebrile x 48h)",
+      "primary_condition_plain": {
+        "en": "Recovering well at home after a lung infection; finishing the prescribed tablet course and resting.",
+        "hi": "फेफड़ों के संक्रमण के बाद घर पर अच्छी रिकवरी; निर्धारित गोलियों का कोर्स पूरा करना और आराम।",
+        "mr": "फुफ्फुसाच्या संसर्गानंतर घरी चांगली सुधारणा; ठरलेल्या गोळ्यांचा कोर्स पूर्ण करणे आणि विश्रांती."
+      },
+      "care_circle": {
+        "patient_actor_id": "usr_pat_aarav",
+        "caregiver_name": "Neha Patil (Spouse)",
+        "caregiver_actor_id": "usr_cg_neha",
+        "caregiver_phone_label": "+91-99XXX-XX112 (Simulated in-app)",
+        "clinician_name": "Dr. R. Deshpande (Pulmonology)",
+        "clinician_actor_id": "usr_doc_deshpande",
+        "rbac_policy": {
+          "patient": ["read_plan", "log_dose", "log_symptom", "upload_document", "add_question"],
+          "caregiver": ["read_plan", "log_dose_for_patient", "log_symptom", "upload_document", "prepare_doctor_update", "view_care_gaps"],
+          "doctor": ["read_handoff", "review_drafts", "approve_escalation_note", "add_clinician_note"]
+        }
+      },
+      "allergies": [],
+      "medications": [
+        {
+          "med_id": "med_azithro",
+          "clinical_name": "Azithromycin 500 mg",
+          "clinical_regimen": "500 mg OD x 5 days",
+          "drug_class": "macrolide",
+          "source_doc": "Pulmonology Discharge Summary (2026-12-06)",
+          "plain_schedule": {
+            "en": "Once daily at 10:00 AM: Take 1 antibiotic tablet to finish your lung recovery course.",
+            "hi": "सुबह 10:00 बजे दिन में एक बार: फेफड़ों की पूरी रिकवरी के लिए एंटीबायोटिक की 1 गोली लें।",
+            "mr": "दररोज सकाळी १०:०० वाजता: फुफ्फुसांच्या पूर्ण बरे होण्यासाठी अँटिबायोटिकची १ गोळी घ्या."
+          },
+          "why": {
+            "en": "Clears remaining chest infection so symptoms do not come back.",
+            "hi": "बचे हुए छाती के संक्रमण को साफ करता है ताकि लक्षण वापस न आएं।",
+            "mr": "उरलेला छातीचा संसर्ग पूर्णपणे बरा करते जेणेकरून लक्षणे परत येऊ नयेत."
+          },
+          "warning": {
+            "en": "Finish all 5 days even if you feel better, unless your doctor advises otherwise.",
+            "hi": "बेहतर महसूस होने पर भी पूरे 5 दिन कोर्स पूरा करें, जब तक डॉक्टर न कहें।",
+            "mr": "बरे वाटत असले तरी डॉक्टरांनी सांगितल्याशिवाय ५ दिवसांचा कोर्स पूर्ण करा."
+          },
+          "times": ["10:00"],
+          "critical": true
+        }
+      ],
+      "dose_schedule": [
+        {
+          "dose_id": "dose_azi_1000",
+          "med_id": "med_azithro",
+          "slot_label": "Morning (10:00)",
+          "scheduled_time": "10:00",
+          "status": "taken",
+          "confirmed_by": "patient",
+          "confirmed_at": "2026-12-08 10:05",
+          "note": "Feeling much better today"
+        }
+      ],
+      "adherence_history": [
+        {"day": "Day 1 (Dec 6)", "adherence_pct": 100},
+        {"day": "Day 2 (Dec 7)", "adherence_pct": 100},
+        {"day": "Day 3 (Dec 8)", "adherence_pct": 100}
+      ],
+      "symptom_logs": [
+        {
+          "symptom_id": "sym_aar_01",
+          "code": "mild_fatigue",
+          "label": "Mild tiredness in evening",
+          "severity": "mild",
+          "timestamp": "2026-12-08 18:00",
+          "reported_by": "patient",
+          "notes": "No fever, breathing comfortable."
+        }
+      ],
+      "followups": [
+        {
+          "followup_id": "fu_pulm_01",
+          "specialty": "Pulmonology Follow-up",
+          "clinician": "Dr. R. Deshpande",
+          "due_date": "2026-12-13",
+          "days_remaining": 5,
+          "booked": true,
+          "prep_checklist": [
+            "Repeat chest X-ray already uploaded"
+          ]
+        }
+      ],
+      "lab_orders": [
+        {
+          "lab_id": "lab_cxr_01",
+          "test_name": "Chest X-Ray & CBC",
+          "due_date": "2026-12-06",
+          "status": "uploaded",
+          "summary": "Improving right lower zone consolidation."
+        }
+      ],
+      "diet_and_lifestyle": {
+        "en": [
+          "Drink warm water regularly and rest well.",
+          "Avoid cold dusty air and smoke."
+        ],
+        "hi": [
+          "नियमित गुनगुना पानी पिएं और पूरा आराम करें।",
+          "ठंडी धूल भरी हवा और धुएं से बचें।"
+        ],
+        "mr": [
+          "नियमित कोमट पाणी प्या आणि पुरेशी विश्रांती घ्या.",
+          "थंड धूळयुक्त हवा आणि धुरापासून दूर राहा."
+        ]
+      },
+      "warning_signs": {
+        "en": [
+          "Returning high fever, fast breathing, or chest pain (Seek medical care promptly)"
+        ],
+        "hi": [
+          "तेज बुखार लौटना, तेज सांस चलना या सीने में दर्द (तुरंत चिकित्सक से मिलें)"
+        ],
+        "mr": [
+          "पुन्हा जोरदार ताप येणे, श्वास जलद चालणे किंवा छातीत दुखणे (तात्काळ डॉक्टरांचा सल्ला घ्या)"
+        ]
+      },
+      "doctor_questions": [],
+      "timeline_events": [
+        {
+          "timestamp": "2026-12-06 10:30",
+          "category": "discharge",
+          "title": "Pulmonology discharge plan activated",
+          "detail": "5-day oral recovery plan active; follow-up booked."
+        }
+      ],
+      "clinician_drafts": []
+    }
+  ]
+}
