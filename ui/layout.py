@@ -63,6 +63,7 @@ def init_session_state() -> None:
     st.session_state.setdefault("show_landing_overview", True)
     st.session_state.setdefault("cloud_ai_consent", False)
     st.session_state.setdefault("redact_cloud_pii", True)
+    st.session_state.setdefault("session_uploaded_bytes", 0)
     st.session_state.setdefault("acked_notifs", set())
     st.session_state.setdefault("extra_activity_entries", [])
 
@@ -83,9 +84,10 @@ def persist_optional_local_state() -> None:
 
 
 def reset_demo_state() -> None:
-    """Reset patient records, notifications, and activity entries back to clean demo data."""
+    """Reset patient records, notifications, upload quota, and activity entries back to clean demo data."""
     patients = load_demo_patients()
     st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+    st.session_state["session_uploaded_bytes"] = 0
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
     if "session_id" in st.session_state:
@@ -93,10 +95,11 @@ def reset_demo_state() -> None:
 
 
 def erase_all_session_data() -> None:
-    """Clear uploaded session data, consents, notifications, and encrypted files."""
+    """Clear uploaded session data, quotas, consents, notifications, and encrypted files."""
     if "session_id" in st.session_state:
         delete_encrypted_session_state(st.session_state["session_id"])
     st.session_state["cloud_ai_consent"] = False
+    st.session_state["session_uploaded_bytes"] = 0
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
     patients = load_demo_patients()

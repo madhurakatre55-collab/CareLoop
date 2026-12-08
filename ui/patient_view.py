@@ -33,7 +33,8 @@ def render_document_ingestion_panel(
     """Shared accessible upload/paste/sample-document panel with size, type, and consent controls."""
     st.subheader(t("nav_documents", lang), icon=":material/upload_file:")
     st.caption(
-        "Upload a discharge summary, outpatient prescription, or lab report (max 5 MB: PDF, PNG, JPG, WEBP, TXT, MD), "
+        "Upload a discharge summary, outpatient prescription, or lab report "
+        "(max 10 MB per file / 30 MB per session: JPG, PNG, PDF, TXT), "
         "paste text, or try a realistic sample document below."
     )
     st.warning(
@@ -109,8 +110,8 @@ def render_document_ingestion_panel(
 
     with st.form(f"{key_prefix}_doc_upload_form", border=True):
         uploaded = st.file_uploader(
-            "Upload discharge PDF, photo, or text file (max 5 MB)",
-            type=["pdf", "png", "jpg", "jpeg", "webp", "txt", "md"],
+            "Upload discharge PDF, JPG/PNG scan, or TXT file (max 10 MB)",
+            type=["jpg", "jpeg", "png", "pdf", "txt"],
             key=f"{key_prefix}_file_upload",
         )
         pasted_text = st.text_area(
@@ -131,14 +132,27 @@ def render_document_ingestion_panel(
             authorize_action(actor, patient, "upload_records")
         try:
             doc = None
+            raw_size = 0
             if uploaded is not None:
-                doc = ingest_uploaded_file(uploaded.name, uploaded.getvalue())
+                raw_payload = uploaded.getvalue()
+                raw_size = len(raw_payload)
+                used_bytes = int(st.session_state.get("session_uploaded_bytes", 0))
+                doc = ingest_uploaded_file(
+                    uploaded.name,
+                    raw_payload,
+                    declared_mime=getattr(uploaded, "type", None),
+                    session_uploaded_bytes=used_bytes,
+                )
             elif pasted_text.strip():
                 doc = ingest_text_note(pasted_text.strip(), title="pasted_patient_record.txt")
 
             if doc is None:
                 st.warning("Please upload a file or paste medical text first.", icon=":material/warning:")
             else:
+                if uploaded is not None:
+                    st.session_state["session_uploaded_bytes"] = (
+                        int(st.session_state.get("session_uploaded_bytes", 0)) + raw_size
+                    )
                 stats, cycle, warn = coordinator.ingest_and_reconcile(
                     patient=patient,
                     doc=doc,
@@ -154,7 +168,11 @@ def render_document_ingestion_panel(
                 st.session_state["last_ingest_summary"] = (stats, warn)
                 st.rerun()
         except ValueError as val_err:
-            st.error(str(val_err), title="Upload validation blocked", icon=":material/gpp_maybe:")
+            st.error(
+                sanitize_plain_text(str(val_err), max_len=300),
+                title="File could not be uploaded",
+                icon=":material/gpp_maybe:",
+            )
 
 
 def render_patient_view(

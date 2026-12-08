@@ -10,7 +10,7 @@ gatherUsageStats = false
 
 [server]
 headless = true
-maxUploadSize = 5
+maxUploadSize = 10
 enableXsrfProtection = true
 enableCORS = true
 enableStaticServing = false
