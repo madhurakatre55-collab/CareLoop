@@ -5,21 +5,30 @@ from __future__ import annotations
 import copy
 import html
 import os
-import secrets
+import time
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
 
-from core.authz import build_demo_actor, is_strict_auth_mode
+from core.authz import ActorContext, build_demo_actor, is_strict_auth_mode
 from core.gemini_client import validate_startup_api_key
-from core.handoff import revoke_session_handoff_tokens
-from core.ingestion import load_demo_patients, load_safety_rules
+from core.ingestion import load_demo_patients
 from core.language import SUPPORTED_LANGUAGES, t
+from core.session_state import (
+    build_active_patient_from_session,
+    clear_careloop_session_state,
+    clear_patient_scoped_session_state,
+    expire_stale_session_if_needed,
+    generate_session_id,
+    load_active_patient_into_session,
+    set_validated_session_value,
+    validate_and_repair_session_state,
+    validate_pinned_actor,
+)
 from core.storage import (
-    delete_encrypted_session_state,
+    get_or_create_session_fernet_key,
     load_encrypted_session_state,
-    resolve_fernet_key,
     save_encrypted_session_state,
 )
 
@@ -75,6 +84,69 @@ def _build_cleared_patient_profile() -> dict[str, Any]:
     }
 
 
+def _get_demo_patient_catalog() -> dict[str, dict[str, Any]]:
+    """Return lightweight selector metadata only (no clinical histories stored in session state)."""
+    if st.session_state.get("careloop_cleared_flag", False):
+        return {
+            "cleared_session": {
+                "patient_id": "cleared_session",
+                "name": "Cleared Session",
+                "age": None,
+                "care_circle": {},
+                "sharing_permissions": {
+                    "share_with_caregiver": False,
+                    "share_handoff_with_doctor": False,
+                    "share_raw_docs_with_doctor": False,
+                },
+            }
+        }
+    return {
+        p["patient_id"]: {
+            "patient_id": p["patient_id"],
+            "name": p["name"],
+            "age": p.get("age"),
+            "care_circle": copy.deepcopy(p.get("care_circle", {})),
+            "sharing_permissions": copy.deepcopy(
+                p.get(
+                    "sharing_permissions",
+                    {
+                        "share_with_caregiver": True,
+                        "share_handoff_with_doctor": True,
+                        "share_raw_docs_with_doctor": False,
+                    },
+                )
+            ),
+        }
+        for p in load_demo_patients()
+    }
+
+
+def _load_single_demo_patient(patient_id: str) -> dict[str, Any]:
+    """Load a deep copy of ONLY the requested demo patient, or cleared placeholder."""
+    if patient_id == "cleared_session" or st.session_state.get("careloop_cleared_flag", False):
+        return _build_cleared_patient_profile()
+    patients = load_demo_patients()
+    for p in patients:
+        if p.get("patient_id") == patient_id:
+            return copy.deepcopy(p)
+    return copy.deepcopy(patients[0]) if patients else _build_cleared_patient_profile()
+
+
+def get_pinned_actor_context() -> ActorContext | None:
+    """Rehydrate validated plain-dict `careloop_pinned_actor` into ActorContext when present."""
+    raw = validate_pinned_actor(st.session_state.get("careloop_pinned_actor"))
+    if not raw:
+        return None
+    return ActorContext(
+        actor_id=raw["actor_id"],
+        role_label=raw["role_label"],
+        role_key=raw["role_key"],
+        allowed_patient_ids=frozenset(raw["allowed_patient_ids"]),
+        caregiver_id=raw["caregiver_id"],
+        clinician_id=raw["clinician_id"],
+    )
+
+
 def _load_styles_css() -> str:
     if STYLES_PATH.is_file():
         return STYLES_PATH.read_text(encoding="utf-8")
@@ -82,25 +154,17 @@ def _load_styles_css() -> str:
 
 
 def init_session_state() -> None:
-    """Initialize isolated per-session CareLoop state cleanly in one place."""
-    if "session_id" not in st.session_state:
-        st.session_state["session_id"] = secrets.token_urlsafe(16)
-    if "state_fernet_key" not in st.session_state:
-        st.session_state["state_fernet_key"] = resolve_fernet_key()
+    """Initialize hardened, validated, namespaced CareLoop session state."""
+    validate_and_repair_session_state(st.session_state)
+    expired = expire_stale_session_if_needed(st.session_state)
+    now = time.time()
 
-    if "patients_by_id" not in st.session_state:
-        loaded = None
-        if os.getenv("CARELOOP_ENABLE_LOCAL_PERSISTENCE", "false").lower() == "true":
-            loaded = load_encrypted_session_state(
-                st.session_state["session_id"],
-                st.session_state["state_fernet_key"],
-            )
-
-        patients = loaded if isinstance(loaded, list) and loaded else load_demo_patients()
-        st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
-
-    if "safety_rules" not in st.session_state:
-        st.session_state["safety_rules"] = load_safety_rules()
+    if "careloop_session_id" not in st.session_state:
+        set_validated_session_value(st.session_state, "careloop_session_id", generate_session_id())
+    if "careloop_session_created_at" not in st.session_state:
+        set_validated_session_value(st.session_state, "careloop_session_created_at", now)
+    if "careloop_last_activity_at" not in st.session_state:
+        set_validated_session_value(st.session_state, "careloop_last_activity_at", now)
 
     st.session_state.setdefault("active_patient_id", "pat_ramesh_01")
     st.session_state.setdefault("active_role", "Patient view")
@@ -111,86 +175,89 @@ def init_session_state() -> None:
     st.session_state.setdefault("show_landing_overview", True)
     st.session_state.setdefault("cloud_ai_consent", False)
     st.session_state.setdefault("redact_cloud_pii", True)
-    st.session_state.setdefault("session_uploaded_bytes", 0)
-    st.session_state.setdefault("failed_extraction_recovery", None)
-    st.session_state.setdefault("last_extraction_debug", None)
-    st.session_state.setdefault("acked_notifs", set())
-    st.session_state.setdefault("extra_activity_entries", [])
     st.session_state.setdefault("lock_actor_identity", False)
-    st.session_state.setdefault("pinned_actor", None)
+    st.session_state.setdefault("careloop_cleared_flag", False)
+    st.session_state.setdefault("careloop_uploaded_bytes", 0)
+    st.session_state.setdefault("careloop_recovery_note", None)
+    st.session_state.setdefault("careloop_extraction_debug", None)
+    st.session_state.setdefault("careloop_ai_activity", [])
+    st.session_state.setdefault("careloop_pinned_actor", None)
+    st.session_state.setdefault("careloop_notifications", {"items": [], "acked_ids": []})
+    if expired and "careloop_toast" not in st.session_state:
+        st.session_state["careloop_toast"] = "Previous session expired for security and was cleared."
+
+    if "careloop_patient_profile" not in st.session_state:
+        target_pid = str(st.session_state.get("active_patient_id", "pat_ramesh_01"))
+        loaded = None
+        if os.getenv("CARELOOP_ENABLE_LOCAL_PERSISTENCE", "false").lower() == "true":
+            sid = str(st.session_state["careloop_session_id"])
+            loaded = load_encrypted_session_state(sid, get_or_create_session_fernet_key(sid))
+
+        active_record = None
+        if isinstance(loaded, list) and loaded:
+            active_record = next((p for p in loaded if p.get("patient_id") == target_pid), loaded[0])
+        if not isinstance(active_record, dict):
+            active_record = _load_single_demo_patient(target_pid)
+        load_active_patient_into_session(st.session_state, active_record)
 
 
 def _sync_pinned_actor_callback() -> None:
-    """Pin or clear the authenticated demo ActorContext when toggling IDOR lock."""
+    """Store plain-dict ActorContext snapshot in `careloop_pinned_actor` when IDOR lock toggles."""
     if st.session_state.get("lock_actor_identity", False):
-        patients_map = st.session_state.get("patients_by_id", {})
-        active_pid = st.session_state.get("active_patient_id", "pat_ramesh_01")
-        active_patient = patients_map.get(active_pid, {})
-        role_label = st.session_state.get("active_role", "Patient view")
-        st.session_state["pinned_actor"] = build_demo_actor(role_label, active_patient)
+        active_patient = build_active_patient_from_session(st.session_state)
+        role_label = str(st.session_state.get("active_role", "Patient view"))
+        actor = build_demo_actor(role_label, active_patient)
+        actor_dict = {
+            "actor_id": actor.actor_id,
+            "role_label": actor.role_label,
+            "role_key": actor.role_key,
+            "allowed_patient_ids": sorted(actor.allowed_patient_ids),
+            "caregiver_id": actor.caregiver_id,
+            "clinician_id": actor.clinician_id,
+        }
+        set_validated_session_value(st.session_state, "careloop_pinned_actor", actor_dict)
     else:
-        st.session_state["pinned_actor"] = None
+        set_validated_session_value(st.session_state, "careloop_pinned_actor", None)
 
 
 def persist_optional_local_state() -> None:
-    """Persist encrypted session state outside repo only when CARELOOP_ENABLE_LOCAL_PERSISTENCE=true."""
+    """Persist encrypted active patient state outside repo ONLY when explicitly enabled."""
     if os.getenv("CARELOOP_ENABLE_LOCAL_PERSISTENCE", "false").lower() != "true":
         return
     try:
-        patients = list(st.session_state["patients_by_id"].values())
-        save_encrypted_session_state(
-            st.session_state["session_id"],
-            patients,
-            st.session_state["state_fernet_key"],
-        )
+        sid = str(st.session_state.get("careloop_session_id", ""))
+        if not sid:
+            return
+        active_patient = build_active_patient_from_session(st.session_state)
+        save_encrypted_session_state(sid, [active_patient], get_or_create_session_fernet_key(sid))
     except Exception:
         pass
 
 
-def _clear_volatile_session_keys(*, rotate_session: bool = False) -> None:
-    """Shared cleanup helper revoking QR tokens, deleting runtime .enc state, and clearing volatile keys."""
-    old_sid = st.session_state.get("session_id", "")
-    if old_sid:
-        revoke_session_handoff_tokens(old_sid)
-        delete_encrypted_session_state(old_sid)
-    if rotate_session:
-        st.session_state["session_id"] = f"s_{secrets.token_hex(12)}"
-        st.session_state["state_fernet_key"] = resolve_fernet_key()
-        st.session_state["cloud_ai_consent"] = False
-    st.session_state["session_uploaded_bytes"] = 0
-    st.session_state["failed_extraction_recovery"] = None
-    st.session_state["last_extraction_debug"] = None
-    st.session_state["last_ingest_summary"] = None
-    st.session_state["acked_notifs"] = set()
-    st.session_state["extra_activity_entries"] = []
-    st.session_state["lock_actor_identity"] = False
-    st.session_state["pinned_actor"] = None
-
-
 def reset_demo_state() -> None:
-    """Reset patient records, notifications, upload quota, and activity entries back to clean demo data."""
-    _clear_volatile_session_keys(rotate_session=False)
-    patients = load_demo_patients()
-    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
-    st.session_state["active_patient_id"] = "pat_ramesh_01"
-    st.session_state["pending_toast"] = "Demo profiles restored."
+    """Reset session state cleanly back to the default demo profile."""
+    clear_careloop_session_state(st.session_state)
+    init_session_state()
+    st.session_state["careloop_toast"] = "Demo profile restored cleanly."
 
 
 def clear_session_data() -> None:
-    """Clear active uploads, consents, debug JSON, QR tokens, encrypted files, and rotate session ID."""
-    _clear_volatile_session_keys(rotate_session=True)
-    patients = load_demo_patients()
-    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
-    st.session_state["active_patient_id"] = "pat_ramesh_01"
-    st.session_state["pending_toast"] = "Session buffers, consents, and QR links cleared."
+    """Remove ALL CareLoop session keys, revoke QR tokens/keys, and rotate session cleanly."""
+    clear_careloop_session_state(st.session_state)
+    st.toast("Session cleared and rotated.")
 
 
 def delete_my_data() -> None:
-    """Wipe uploaded docs, extracted JSON, timelines, plans, adherence, symptoms, alerts, handoffs, and session."""
-    _clear_volatile_session_keys(rotate_session=True)
-    st.session_state["patients_by_id"] = {"cleared_session": _build_cleared_patient_profile()}
+    """Wipe uploaded docs, extracted JSON, timelines, plans, adherence, symptoms, alerts, handoffs & session."""
+    clear_careloop_session_state(st.session_state)
+    now = time.time()
+    set_validated_session_value(st.session_state, "careloop_session_id", generate_session_id())
+    set_validated_session_value(st.session_state, "careloop_session_created_at", now)
+    set_validated_session_value(st.session_state, "careloop_last_activity_at", now)
+    st.session_state["careloop_cleared_flag"] = True
     st.session_state["active_patient_id"] = "cleared_session"
-    st.session_state["pending_toast"] = "All personal data, uploads, logs, handoffs, and session state deleted."
+    load_active_patient_into_session(st.session_state, _build_cleared_patient_profile())
+    st.session_state["careloop_toast"] = "All personal data, uploads, logs, handoffs, and session state deleted."
 
 
 def erase_all_session_data() -> None:
@@ -269,7 +336,7 @@ def _switch_role_callback(role_value: str) -> None:
 def render_sidebar() -> tuple[str, dict[str, Any], str]:
     """Render sidebar navigation, role selector, patient profile switcher, language, and a11y toggles."""
     lang = st.session_state.get("lang") or "en"
-    patients_map: dict[str, dict[str, Any]] = st.session_state["patients_by_id"]
+    catalog = _get_demo_patient_catalog()
     strict_mode = is_strict_auth_mode()
 
     with st.sidebar:
@@ -289,16 +356,16 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
             disabled=strict_mode,
         )
 
-        patient_ids = list(patients_map.keys())
-        if st.session_state.get("active_patient_id") not in patients_map and patient_ids:
+        patient_ids = list(catalog.keys())
+        if st.session_state.get("active_patient_id") not in catalog and patient_ids:
             st.session_state["active_patient_id"] = patient_ids[0]
         selected_pid = st.selectbox(
             t("sidebar_patient_select", lang),
             options=patient_ids,
             format_func=lambda pid: (
-                f"{patients_map[pid]['name']} ({patients_map[pid]['age']}Y)"
-                if patients_map[pid].get("age") is not None
-                else str(patients_map[pid].get("name", pid))
+                f"{catalog[pid]['name']} ({catalog[pid]['age']}Y)"
+                if catalog[pid].get("age") is not None
+                else str(catalog[pid].get("name", pid))
             ),
             key="active_patient_id",
             disabled=strict_mode,
@@ -324,8 +391,8 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
             help="Locks your signed-in actor ID so switching to another patient or role enforces backend Access denied.",
         )
 
-        pending_toast = st.session_state.pop("pending_toast", None)
-        if pending_toast:
+        pending_toast = st.session_state.pop("careloop_toast", None)
+        if isinstance(pending_toast, str) and pending_toast:
             st.toast(pending_toast)
 
         with st.container(horizontal=True):
@@ -355,11 +422,25 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         )
 
         st.caption(
-            "RBAC enforced per care-circle actor (`core/authz.py`). Set `CARELOOP_AUTH_MODE=strict` for production locking."
+            "RBAC enforced per care-circle actor (`core/authz.py`). Session keys isolated & TTL-bounded (`core/session_state.py`)."
         )
         st.caption(t("disclaimer_banner", lang))
 
-    return selected_role, patients_map[selected_pid], lang
+    # Determine active patient cleanly without leaking data across demo users or IDOR attempts.
+    session_profile = st.session_state.get("careloop_patient_profile", {})
+    loaded_pid = str(session_profile.get("patient_id", ""))
+    identity_locked = strict_mode or bool(st.session_state.get("lock_actor_identity", False))
+
+    if selected_pid != loaded_pid:
+        if identity_locked:
+            # Return minimal authorization metadata only; never hydrate target patient into session_state!
+            return selected_role, catalog[selected_pid], lang
+        clear_patient_scoped_session_state(st.session_state)
+        st.session_state["cloud_ai_consent"] = False
+        load_active_patient_into_session(st.session_state, _load_single_demo_patient(selected_pid))
+
+    active_patient = build_active_patient_from_session(st.session_state)
+    return selected_role, active_patient, lang
 
 
 def render_hero_and_disclaimer(lang: str = "en") -> None:

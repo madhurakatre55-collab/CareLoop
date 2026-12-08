@@ -23,6 +23,7 @@ from core.handoff import (
     generate_handoff_qr_bytes,
 )
 from core.language import t
+from core.session_state import commit_active_patient_to_session
 from core.timeline import build_longitudinal_timeline
 from core.validation import (
     mask_person_initials,
@@ -175,7 +176,7 @@ def _render_handoff_brief(
     if perms.get("share_raw_docs_with_doctor"):
         try:
             docs = authorized_read_raw_documents(
-                st.session_state["patients_by_id"],
+                {patient["patient_id"]: patient},
                 patient["patient_id"],
                 actor,
             )
@@ -199,7 +200,7 @@ def _render_handoff_brief(
     st.subheader("Next-clinic QR handoff & export", icon=":material/qr_code_2:")
     compact_json, share_link = build_compact_handoff_payload(
         brief,
-        session_id=str(st.session_state.get("session_id", "")),
+        session_id=str(st.session_state.get("careloop_session_id", "")),
         actor=actor,
         patient=patient,
     )
@@ -280,13 +281,14 @@ def _render_review_drafts(patient: dict[str, Any], actor: ActorContext | None = 
                     icon=":material/check:",
                 ):
                     authorized_review_draft(
-                        st.session_state["patients_by_id"],
+                        {patient["patient_id"]: patient},
                         patient["patient_id"],
                         str(draft["draft_id"]),
                         "approved",
                         note_val,
                         actor,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.toast("Draft approved by clinician.")
                     st.rerun()
 
@@ -296,12 +298,13 @@ def _render_review_drafts(patient: dict[str, Any], actor: ActorContext | None = 
                     icon=":material/pause:",
                 ):
                     authorized_review_draft(
-                        st.session_state["patients_by_id"],
+                        {patient["patient_id"]: patient},
                         patient["patient_id"],
                         str(draft["draft_id"]),
                         "held",
                         note_val,
                         actor,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.toast("Draft held.")
                     st.rerun()

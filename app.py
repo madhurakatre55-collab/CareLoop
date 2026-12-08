@@ -5,14 +5,22 @@ from __future__ import annotations
 from dotenv import load_dotenv
 import streamlit as st
 
+from agents import AgentActivityEntry
 from agents.care_coordinator_agent import CareCoordinatorAgent
 from core.authz import authorize_action, resolve_session_actor
+from core.ingestion import load_safety_rules
 from core.language import t
+from core.session_state import (
+    sync_cycle_outputs_to_session,
+    validate_ai_activity_state,
+    validate_notifications_state,
+)
 from ui.caregiver_view import render_caregiver_view
 from ui.components import render_activity_feed, render_notification_center
 from ui.doctor_view import render_doctor_view
 from ui.layout import (
     apply_accessibility_theme,
+    get_pinned_actor_context,
     init_session_state,
     persist_optional_local_state,
     render_hero_and_disclaimer,
@@ -35,7 +43,7 @@ selected_role, active_patient, lang = render_sidebar()
 actor = resolve_session_actor(
     selected_role,
     active_patient,
-    pinned_actor=st.session_state.get("pinned_actor"),
+    pinned_actor=get_pinned_actor_context(),
     lock_identity=bool(st.session_state.get("lock_actor_identity", False)),
 )
 
@@ -55,16 +63,20 @@ except PermissionError as auth_err:
     st.stop()
 
 coordinator = CareCoordinatorAgent()
-rules = st.session_state["safety_rules"]
+rules = load_safety_rules()
+
+notifs_state = validate_notifications_state(st.session_state.get("careloop_notifications"))
+extra_entries = [AgentActivityEntry(**d) for d in validate_ai_activity_state(st.session_state.get("careloop_ai_activity"))]
 
 cycle = coordinator.run_guardian_cycle(
     patient=active_patient,
     rules=rules,
     lang=lang,
-    acked_notifs=st.session_state.get("acked_notifs"),
-    extra_entries=st.session_state.get("extra_activity_entries"),
+    acked_notifs=set(notifs_state["acked_ids"]),
+    extra_entries=extra_entries,
     actor=actor,
 )
+sync_cycle_outputs_to_session(st.session_state, cycle)
 
 adherence = cycle.sentinel.adherence
 triage = cycle.sentinel.triage

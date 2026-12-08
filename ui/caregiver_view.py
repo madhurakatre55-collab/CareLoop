@@ -11,6 +11,7 @@ from agents.care_coordinator_agent import CareCoordinatorAgent, GuardianCycleRes
 from core.adherence import update_dose_status
 from core.authz import ActorContext, authorize_action
 from core.language import SYMPTOM_LABELS, symptom_label, t
+from core.session_state import commit_active_patient_to_session
 from core.timeline import build_longitudinal_timeline
 from core.validation import (
     mask_emergency_contact_display,
@@ -133,6 +134,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext |
                         note="Confirmed given by family caregiver",
                         actor=actor,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.rerun()
 
                 if st.button(
@@ -148,6 +150,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext |
                         note="Marked missed by caregiver — escalation check queued",
                         actor=actor,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.rerun()
 
                 if st.button(
@@ -163,6 +166,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext |
                         note="Caregiver flagged difficulty or side-effect concern",
                         actor=actor,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.rerun()
 
     st.subheader("Recovery progress trend", icon=":material/bar_chart:")
@@ -191,6 +195,7 @@ def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext |
                             "detail": safe_note,
                         }
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.toast("Added to Doctor Handoff Brief.")
                     st.rerun()
 
@@ -232,6 +237,7 @@ def _render_vitals_and_symptoms(
                     "detail": f"BP: {rec['bp'] or '—'} | Sugar: {rec['sugar'] or '—'} | Temp: {rec['temp'] or '—'} | SpO2: {rec['spo2'] or '—'}",
                 }
             )
+            commit_active_patient_to_session(st.session_state, patient)
             st.toast("Home vitals added to timeline & doctor handoff.")
             st.rerun()
         except ValueError as err:
@@ -278,5 +284,6 @@ def _render_vitals_and_symptoms(
                     "detail": safe_note,
                 }
             )
+            commit_active_patient_to_session(st.session_state, patient)
             st.toast("Symptom logged.")
             st.rerun()

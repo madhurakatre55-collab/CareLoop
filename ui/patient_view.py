@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime
+import time
 from typing import Any
 
 import streamlit as st
@@ -27,9 +29,18 @@ from core.ingestion import (
     get_sample_documents,
     ingest_text_note,
     ingest_uploaded_file,
+    load_safety_rules,
 )
 from core.language import SYMPTOM_LABELS, pick_localized, symptom_label, t
 from core.recovery_plan import confirm_staged_extraction_item
+from core.session_state import (
+    RECOVERY_NOTE_TTL_SECONDS,
+    commit_active_patient_to_session,
+    set_validated_session_value,
+    validate_ai_activity_state,
+    validate_notifications_state,
+    validate_recovery_note,
+)
 from core.timeline import build_longitudinal_timeline
 from core.validation import (
     mask_emergency_contact_display,
@@ -93,6 +104,7 @@ def _render_pending_confirmations(
                         if actor is not None:
                             authorize_action(actor, patient, "upload_records")
                         msg = confirm_staged_extraction_item(patient, item_id, approve=True, rules=rules, actor=actor)
+                        commit_active_patient_to_session(st.session_state, patient)
                         st.toast(msg)
                         st.rerun()
                     if st.button(
@@ -103,6 +115,7 @@ def _render_pending_confirmations(
                         if actor is not None:
                             authorize_action(actor, patient, "upload_records")
                         msg = confirm_staged_extraction_item(patient, item_id, approve=False, rules=rules, actor=actor)
+                        commit_active_patient_to_session(st.session_state, patient)
                         st.toast(msg)
                         st.rerun()
 
@@ -115,28 +128,51 @@ def _run_document_ingestion(
     lang: str,
     actor: ActorContext | None = None,
 ) -> None:
+    notifs_state = validate_notifications_state(st.session_state.get("careloop_notifications"))
     stats, cycle, warn = coordinator.ingest_and_reconcile(
         patient=patient,
         doc=doc,
         rules=rules,
         lang=lang,
-        acked_notifs=st.session_state.get("acked_notifs"),
+        acked_notifs=set(notifs_state["acked_ids"]),
         cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
         redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
         actor=actor,
     )
-    st.session_state["extra_activity_entries"] = (
-        cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
-    )[:12]
-    st.session_state["last_ingest_summary"] = (stats, warn)
-    st.session_state["last_extraction_debug"] = stats.get("validation_debug")
+    commit_active_patient_to_session(st.session_state, patient)
+
+    existing_activity = validate_ai_activity_state(st.session_state.get("careloop_ai_activity"))
+    new_entries = [asdict(e) for e in cycle.activity_feed[:2]]
+    set_validated_session_value(st.session_state, "careloop_ai_activity", (new_entries + existing_activity)[:12])
+
+    compact_stats = {k: v for k, v in stats.items() if k != "validation_debug"}
+    set_validated_session_value(
+        st.session_state,
+        "careloop_ingest_notice",
+        {"stats": compact_stats, "warn": sanitize_plain_text(str(warn or ""), max_len=360)},
+    )
+    st.session_state["careloop_extraction_debug"] = stats.get("validation_debug") if is_debug_view_allowed() else None
+
     if stats.get("engine_used") == "offline-demo-fallback":
-        st.session_state["failed_extraction_recovery"] = {
-            "doc": doc,
-            "error_summary": sanitize_plain_text(str(warn or "AI extraction returned an invalid response."), 280),
-        }
+        # Never store raw uploaded file bytes or full unmasked documents in session_state.
+        preview_txt = (
+            mask_sensitive_identifiers(doc.raw_text[:1200])
+            if doc.modality == "text" and doc.raw_text
+            else ""
+        )
+        set_validated_session_value(
+            st.session_state,
+            "careloop_recovery_note",
+            {
+                "title": doc.filename,
+                "modality": doc.modality,
+                "text_preview": preview_txt,
+                "error_summary": sanitize_plain_text(str(warn or "AI extraction returned an invalid response."), 280),
+                "expires_at": time.time() + RECOVERY_NOTE_TTL_SECONDS,
+            },
+        )
     elif stats.get("engine_used") != "security-rejected":
-        st.session_state["failed_extraction_recovery"] = None
+        st.session_state["careloop_recovery_note"] = None
 
 
 def render_document_ingestion_panel(
@@ -188,9 +224,10 @@ def render_document_ingestion_panel(
                     _run_document_ingestion(patient, doc, coordinator, rules, lang, actor=actor)
                     st.rerun()
 
-    last_ingest = st.session_state.pop("last_ingest_summary", None)
-    if last_ingest:
-        stats, warn = last_ingest
+    last_ingest = st.session_state.pop("careloop_ingest_notice", None)
+    if isinstance(last_ingest, dict):
+        stats = last_ingest.get("stats") or {}
+        warn = last_ingest.get("warn") or ""
         safe_summary = sanitize_markdown_text(str(stats.get("summary", "")), max_len=400)
         safe_engine = sanitize_plain_text(str(stats.get("engine_used", "")), max_len=60)
         safe_warn = sanitize_markdown_text(str(warn or ""), max_len=360)
@@ -224,38 +261,44 @@ def render_document_ingestion_panel(
                 else:
                     st.info(safe_warn, icon=":material/info:")
 
-    recovery = st.session_state.get("failed_extraction_recovery")
-    if isinstance(recovery, dict) and isinstance(recovery.get("doc"), IngestedDocument):
-        rec_doc: IngestedDocument = recovery["doc"]
+    recovery = validate_recovery_note(st.session_state.get("careloop_recovery_note"))
+    if recovery is not None:
         with st.container(border=True, key=f"{key_prefix}_recovery_box"):
             st.warning(
                 f"Previous AI extraction did not validate cleanly ({recovery.get('error_summary', '')}). "
-                "Your upload is held temporarily in memory so you can retry or recover it.",
+                + (
+                    "Your masked text note is held temporarily in memory (expires in 5 min) so you can retry or edit it."
+                    if recovery.get("text_preview")
+                    else "Binary files are not retained in session memory; please re-select your file to retry."
+                ),
                 title="Recovery option — temporary upload preserved",
                 icon=":material/restore:",
             )
             with st.container(horizontal=True):
-                if st.button("Retry extraction", key=f"{key_prefix}_retry_rec", type="primary", icon=":material/refresh:"):
+                if recovery.get("text_preview") and st.button(
+                    "Retry extraction", key=f"{key_prefix}_retry_rec", type="primary", icon=":material/refresh:"
+                ):
                     if actor is not None:
                         authorize_action(actor, patient, "upload_records")
+                    rec_doc = ingest_text_note(recovery["text_preview"], title=recovery["title"])
                     _run_document_ingestion(patient, rec_doc, coordinator, rules, lang, actor=actor)
                     st.rerun()
-                if rec_doc.raw_text and st.button(
+                if recovery.get("text_preview") and st.button(
                     "Edit text manually",
                     key=f"{key_prefix}_edit_rec",
                     icon=":material/edit_note:",
                 ):
-                    st.session_state[f"{key_prefix}_pasted_note"] = rec_doc.raw_text
+                    st.session_state[f"{key_prefix}_pasted_note"] = recovery["text_preview"]
                     st.toast("Preserved text copied into manual input box below.")
                     st.rerun()
                 if st.button("Discard temporary upload", key=f"{key_prefix}_drop_rec", icon=":material/delete:"):
-                    st.session_state["failed_extraction_recovery"] = None
+                    st.session_state["careloop_recovery_note"] = None
                     st.toast("Temporary upload discarded from memory.")
                     st.rerun()
 
     _render_pending_confirmations(patient, rules, key_prefix=f"{key_prefix}_docs", actor=actor)
 
-    with st.form(f"{key_prefix}_doc_upload_form", border=True):
+    with st.form(f"{key_prefix}_doc_upload_form", border=True, clear_on_submit=True):
         uploaded = st.file_uploader(
             "Upload discharge PDF, JPG/PNG scan, or TXT file (max 10 MB)",
             type=["jpg", "jpeg", "png", "pdf", "txt"],
@@ -283,7 +326,7 @@ def render_document_ingestion_panel(
             if uploaded is not None:
                 raw_payload = uploaded.getvalue()
                 raw_size = len(raw_payload)
-                used_bytes = int(st.session_state.get("session_uploaded_bytes", 0))
+                used_bytes = int(st.session_state.get("careloop_uploaded_bytes", 0))
                 doc = ingest_uploaded_file(
                     uploaded.name,
                     raw_payload,
@@ -297,26 +340,30 @@ def render_document_ingestion_panel(
                 st.warning("Please upload a file or paste medical text first.", icon=":material/warning:")
             else:
                 if uploaded is not None:
-                    st.session_state["session_uploaded_bytes"] = (
-                        int(st.session_state.get("session_uploaded_bytes", 0)) + raw_size
-                    )
+                    prev_bytes = int(st.session_state.get("careloop_uploaded_bytes", 0))
+                    set_validated_session_value(st.session_state, "careloop_uploaded_bytes", prev_bytes + raw_size)
                 _run_document_ingestion(patient, doc, coordinator, rules, lang, actor=actor)
                 st.rerun()
         except (ExtractionValidationError, ValueError) as val_err:
-            if uploaded is not None or pasted_text.strip():
-                fallback_doc = ingest_text_note(pasted_text.strip(), title="recovered_note.txt") if pasted_text.strip() else None
-                if fallback_doc is not None:
-                    st.session_state["failed_extraction_recovery"] = {
-                        "doc": fallback_doc,
+            if pasted_text.strip():
+                set_validated_session_value(
+                    st.session_state,
+                    "careloop_recovery_note",
+                    {
+                        "title": "recovered_note.txt",
+                        "modality": "text",
+                        "text_preview": mask_sensitive_identifiers(pasted_text.strip()[:1200]),
                         "error_summary": sanitize_plain_text(str(val_err), max_len=240),
-                    }
+                        "expires_at": time.time() + RECOVERY_NOTE_TTL_SECONDS,
+                    },
+                )
             st.error(
                 sanitize_plain_text(str(val_err), max_len=300),
                 title="File could not be uploaded",
                 icon=":material/gpp_maybe:",
             )
 
-    last_debug = st.session_state.get("last_extraction_debug")
+    last_debug = st.session_state.get("careloop_extraction_debug")
     if is_debug_view_allowed() and last_debug:
         if st.checkbox("Developer / debug view (show redacted extraction JSON)", value=False, key=f"{key_prefix}_dev_json"):
             st.json(last_debug)
@@ -402,13 +449,14 @@ def _render_patient_sharing_and_handoff(
                 )
                 if st.form_submit_button("Save sharing preferences", icon=":material/save:"):
                     authorized_update_sharing_permissions(
-                        st.session_state["patients_by_id"],
+                        {pid: patient},
                         pid,
                         actor,
                         share_with_caregiver=cg_share,
                         share_handoff_with_doctor=doc_share,
                         share_raw_docs_with_doctor=raw_share,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.toast("Sharing preferences updated.")
                     st.rerun()
 
@@ -418,7 +466,7 @@ def _render_patient_sharing_and_handoff(
                 authorize_action(actor, patient, "generate_own_handoff")
             compact_json, share_link = build_compact_handoff_payload(
                 brief,
-                session_id=str(st.session_state.get("session_id", "")),
+                session_id=str(st.session_state.get("careloop_session_id", "")),
                 actor=actor,
                 patient=patient,
             )
@@ -453,7 +501,7 @@ def _render_patient_sharing_and_handoff(
 
 
 def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:
-    _render_pending_confirmations(patient, st.session_state.get("safety_rules", {}), key_prefix="pat_ov", actor=actor)
+    _render_pending_confirmations(patient, load_safety_rules(), key_prefix="pat_ov", actor=actor)
     st.subheader(t("meds_heading", lang), icon=":material/medication:")
     meds_by_id = {m["med_id"]: m for m in patient.get("medications", [])}
 
@@ -499,6 +547,7 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
                     disabled=(status == "taken"),
                 ):
                     update_dose_status(patient, dose["dose_id"], "taken", actor_role="patient", actor=actor)
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.toast("Marked as taken!")
                     st.rerun()
 
@@ -516,6 +565,7 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
                         note="Patient requested caregiver/doctor help with this medicine",
                         actor=actor,
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.toast("Caregiver alerted that help is needed.")
                     st.rerun()
 
@@ -575,6 +625,7 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
                             "detail": safe_q,
                         }
                     )
+                    commit_active_patient_to_session(st.session_state, patient)
                     st.rerun()
 
 
@@ -636,6 +687,7 @@ def _render_symptom_checkin(patient: dict[str, Any], lang: str, actor: ActorCont
                 "detail": entry["notes"],
             }
         )
+        commit_active_patient_to_session(st.session_state, patient)
         st.toast("Symptom logged and checked by Safety Sentinel.")
         st.rerun()
 

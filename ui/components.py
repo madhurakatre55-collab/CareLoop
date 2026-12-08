@@ -11,6 +11,11 @@ from agents import AgentActivityEntry
 from core.care_gaps import CareGap
 from core.language import t
 from core.notifications import NotificationItem
+from core.session_state import (
+    commit_active_patient_to_session,
+    set_validated_session_value,
+    validate_notifications_state,
+)
 from core.triage import TriageResult
 from core.validation import (
     mask_sensitive_identifiers,
@@ -230,7 +235,8 @@ def render_notification_center(
         st.caption("No notifications for this filter.")
         return
 
-    acked_set: set[str] = st.session_state.setdefault("acked_notifs", set())
+    notifs_state = validate_notifications_state(st.session_state.get("careloop_notifications"))
+    acked_list: list[str] = list(notifs_state["acked_ids"])
     for idx, notif in enumerate(visible):
         prio_color = {"urgent": "red", "high": "orange", "medium": "yellow", "info": "gray"}.get(
             notif.priority, "gray"
@@ -259,7 +265,13 @@ def render_notification_center(
                     key=f"ack_{notif.notif_id}_{idx}",
                     icon=":material/check:",
                 ):
-                    acked_set.add(notif.notif_id)
+                    if notif.notif_id not in acked_list:
+                        acked_list.append(notif.notif_id)
+                    set_validated_session_value(
+                        st.session_state,
+                        "careloop_notifications",
+                        {"items": notifs_state["items"], "acked_ids": acked_list},
+                    )
                     st.rerun()
 
 
@@ -335,6 +347,7 @@ def render_care_gaps_list(
                                     "detail": f"Appointment confirmed for {fu.get('due_date')}.",
                                 }
                             )
+                            commit_active_patient_to_session(st.session_state, patient)
                             st.toast("Follow-up marked as booked!")
                             st.rerun()
 
