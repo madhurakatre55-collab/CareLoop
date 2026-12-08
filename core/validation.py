@@ -15,6 +15,25 @@ _PHONE_RE = re.compile(r"(?:\+?\d[\d\s\-]{8,14}\d)")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _ID_DIGITS_RE = re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")
 
+_SECRET_RE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"AIza[0-9A-Za-z\-_]{16,}"),
+    re.compile(r"GOCSPX-[0-9A-Za-z\-_]{12,}"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
+)
+_SECRET_KV_RE = re.compile(
+    r"(?i)\b(GEMINI_API_KEY|GOOGLE_API_KEY|api[_-]?key|client[_-]?secret|password|access[_-]?token)\b['\"]?\s*[:=]\s*['\"]?([^\s'\",;}{]+)['\"]?"
+)
+
+
+def scrub_secrets(text: str) -> str:
+    """Redact API keys, OAuth secrets, Bearer tokens, PEM blocks, and secret assignments."""
+    cleaned = str(text or "")
+    for pattern in _SECRET_RE_PATTERNS:
+        cleaned = pattern.sub("[REDACTED_SECRET]", cleaned)
+    cleaned = _SECRET_KV_RE.sub(r"\1=[REDACTED_SECRET]", cleaned)
+    return cleaned
+
 
 def sanitize_plain_text(value: str, max_len: int = 300) -> str:
     """Normalize user text, remove Markdown links/URLs/HTML tags, and escape HTML entities."""

@@ -10,7 +10,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from core.ingestion import MAX_TEXT_CHARS, IngestedDocument, sanitize_filename
-from core.validation import redact_pii, sanitize_markdown_text
+from core.validation import redact_pii, sanitize_markdown_text, scrub_secrets
 
 DEFAULT_GEMINI_MODEL = os.getenv("CARELOOP_GEMINI_MODEL", "gemini-4-hydrogen")
 
@@ -144,12 +144,14 @@ def is_plausible_gemini_key(value: Optional[str]) -> bool:
 
 
 def is_byok_allowed() -> bool:
-    """Return True only when explicit developer Bring-Your-Own-Key mode is enabled."""
+    """Return True only in non-strict mode when explicit local-development fallback is enabled."""
+    if os.getenv("CARELOOP_AUTH_MODE", "demo_rbac").strip().lower() == "strict":
+        return False
     return os.getenv("CARELOOP_ALLOW_BYOK", "false").strip().lower() == "true"
 
 
 def resolve_gemini_api_key(explicit_key: Optional[str] = None) -> Optional[str]:
-    """Resolve Gemini API key with strict server-first precedence."""
+    """Resolve Gemini API key strictly from env var, Streamlit secrets, or local-dev fallback."""
     env_key = os.getenv("GEMINI_API_KEY", "").strip()
     if is_plausible_gemini_key(env_key):
         return env_key
@@ -165,6 +167,50 @@ def resolve_gemini_api_key(explicit_key: Optional[str] = None) -> Optional[str]:
     if is_byok_allowed() and is_plausible_gemini_key(explicit_key):
         return explicit_key.strip()  # type: ignore[union-attr]
     return None
+
+
+def validate_startup_api_key(explicit_key: Optional[str] = None) -> tuple[bool, str]:
+    """Validate startup Gemini API key configuration without ever revealing or logging its value."""
+    saw_invalid_or_placeholder = False
+
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if is_plausible_gemini_key(env_key):
+        return True, "GEMINI_API_KEY loaded from environment variable (value hidden)."
+    if env_key:
+        saw_invalid_or_placeholder = True
+
+    try:
+        import streamlit as st
+
+        if "GEMINI_API_KEY" in st.secrets:
+            sec_key = str(st.secrets["GEMINI_API_KEY"]).strip()
+            if is_plausible_gemini_key(sec_key):
+                return True, "GEMINI_API_KEY loaded from Streamlit secrets (value hidden)."
+            if sec_key:
+                saw_invalid_or_placeholder = True
+    except Exception:
+        pass
+
+    if is_byok_allowed():
+        local_key = (explicit_key or "").strip()
+        if is_plausible_gemini_key(local_key):
+            return True, "Gemini API key loaded from local-development fallback input (session-only, value hidden)."
+        if local_key:
+            saw_invalid_or_placeholder = True
+
+    if saw_invalid_or_placeholder:
+        return (
+            False,
+            "GEMINI_API_KEY is missing a valid key (placeholder or unrecognized format detected; value hidden). "
+            "Set a valid GEMINI_API_KEY via environment variable or Streamlit secrets for live AI extraction; "
+            "CareLoop is running safely in Offline Demo Mode.",
+        )
+    return (
+        False,
+        "GEMINI_API_KEY is missing. Set GEMINI_API_KEY via an environment variable or .streamlit/secrets.toml "
+        "for live AI extraction (local-dev password fallback requires CARELOOP_ALLOW_BYOK=true). "
+        "Running safely in Offline Demo Mode.",
+    )
 
 
 def detect_prompt_injection(text: str) -> bool:
@@ -473,10 +519,12 @@ def extract_medical_document(
             return record, f"gemini ({model})", None
         except Exception as exc:
             fallback = extract_offline_demo(doc)
-            err_type = type(exc).__name__
+            err_type = scrub_secrets(type(exc).__name__)
             return (
                 fallback,
                 "offline-demo-fallback",
-                f"Live AI extraction unavailable ({err_type}); processed safely with offline parser.",
+                scrub_secrets(
+                    f"Live AI extraction unavailable ({err_type}); processed safely with offline parser."
+                ),
             )
     return extract_offline_demo(doc), "offline-demo-parser", None

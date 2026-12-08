@@ -12,7 +12,7 @@ from typing import Any
 import streamlit as st
 
 from core.authz import is_strict_auth_mode
-from core.extraction import is_byok_allowed, resolve_gemini_api_key
+from core.extraction import is_byok_allowed, validate_startup_api_key
 from core.ingestion import load_demo_patients, load_safety_rules
 from core.language import SUPPORTED_LANGUAGES, t
 from core.storage import (
@@ -220,17 +220,23 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         st.toggle("Show landing overview", key="show_landing_overview")
 
         if is_byok_allowed():
-            gemini_exp = st.expander("Gemini AI configuration (Dev BYOK)", icon=":material/auto_awesome:", on_change="rerun")
+            gemini_exp = st.expander(
+                "Local-dev Gemini API key fallback",
+                icon=":material/auto_awesome:",
+                on_change="rerun",
+            )
             if gemini_exp.open:
                 with gemini_exp:
                     st.text_input(
-                        "Optional developer Gemini API key",
+                        "Local-development fallback key",
                         type="password",
                         key="gemini_api_key_input",
                         placeholder="Leave blank for offline demo mode",
                         max_chars=120,
+                        help="Password-masked local-development fallback used only when GEMINI_API_KEY env/secrets are absent. Never displayed, logged, or saved.",
                     )
                     st.caption(
+                        "Local-development fallback only (password-masked; never logged or saved). "
                         "Uses official google-genai Interactions API with remote retention disabled (`store=False`)."
                     )
 
@@ -254,13 +260,16 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
 
 
 def render_hero_and_disclaimer(lang: str = "en") -> None:
-    """Display title, non-medical-device disclaimer, landing problem statement, and escaped closed-loop cards."""
+    """Display title, non-medical-device disclaimer, startup API key status, and landing hero."""
+    key_ready, startup_msg = validate_startup_api_key(st.session_state.get("gemini_api_key_input", ""))
     with st.container(horizontal=True, vertical_alignment="center"):
         st.title(t("app_title", lang), anchor=False)
-        if is_byok_allowed() and resolve_gemini_api_key(st.session_state.get("gemini_api_key_input", "")):
+        if key_ready:
             st.badge("AI Extraction Ready", icon=":material/auto_awesome:", color="green")
         else:
             st.badge("Offline Safe Parser", icon=":material/verified_user:", color="blue")
+
+    st.caption(startup_msg)
 
     st.warning(
         t("disclaimer_banner", lang),
