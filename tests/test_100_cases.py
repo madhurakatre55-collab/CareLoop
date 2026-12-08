@@ -268,7 +268,7 @@ def test_cases_061_070_text_extraction(
     case_id: str, raw_text: str, expected_med_substr: str, min_meds: int
 ) -> None:
     doc = ingest_text_note(raw_text, title=f"{case_id}.txt")
-    rec, engine, warn = extract_medical_document(doc, api_key=None)
+    rec, engine, warn = extract_medical_document(doc, cloud_consent_granted=False)
     assert engine == "offline-demo-parser"
     assert warn is None
     assert len(rec.medications) >= min_meds
@@ -301,7 +301,7 @@ def test_cases_071_075_file_ingestion_modalities(
     assert doc.modality == exp_mod
     assert doc.mime_type == exp_mime
     assert len(doc.to_base64()) > 0
-    rec, _, _ = extract_medical_document(doc, api_key=None)
+    rec, _, _ = extract_medical_document(doc, cloud_consent_granted=False)
     assert rec.summary_plain_en
 
 

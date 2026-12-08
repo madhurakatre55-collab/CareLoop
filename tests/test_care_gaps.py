@@ -45,7 +45,6 @@ def test_uploading_lab_report_resolves_missing_lab_gap() -> None:
         doc=doc,
         rules=rules,
         lang="en",
-        api_key=None,
     )
 
     assert stats["resolved_labs"] == 1
