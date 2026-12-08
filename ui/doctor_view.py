@@ -18,7 +18,7 @@ from core.handoff import (
 )
 from core.language import t
 from core.timeline import build_longitudinal_timeline
-from core.validation import sanitize_plain_text
+from core.validation import sanitize_markdown_text, sanitize_plain_text
 from ui.components import render_adherence_chart, render_risk_banner, render_timeline_section
 
 
@@ -77,13 +77,18 @@ def render_doctor_view(
 
 
 def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> None:
+    st.info(
+        t("ai_extraction_disclaimer", "en"),
+        title="Verify AI-extracted records",
+        icon=":material/fact_check:",
+    )
     st.subheader("Clinical snapshot", icon=":material/clinical_notes:")
     snapshot_map = {
-        "Patient": f"{brief['patient_name']} ({brief['age_sex']})",
-        "Hospital & discharge": f"{brief['discharge_date']} · {brief['hospital']}",
-        "Clinical context": brief["clinical_summary"],
-        "Recorded allergies": ", ".join(brief["allergies"]) or "None documented",
-        "Overdue critical doses": ", ".join(brief["adherence"]["overdue_critical"]) or "None",
+        "Patient": f"{sanitize_plain_text(str(brief['patient_name']), 120)} ({sanitize_plain_text(str(brief['age_sex']), 40)})",
+        "Hospital & discharge": f"{sanitize_plain_text(str(brief['discharge_date']), 30)} · {sanitize_plain_text(str(brief['hospital']), 120)}",
+        "Clinical context": sanitize_markdown_text(str(brief["clinical_summary"]), 400),
+        "Recorded allergies": ", ".join(sanitize_plain_text(str(a), 80) for a in brief["allergies"]) or "None documented",
+        "Overdue critical doses": ", ".join(sanitize_plain_text(str(d), 100) for d in brief["adherence"]["overdue_critical"]) or "None",
     }
     st.table(
         snapshot_map,
@@ -128,24 +133,27 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
         with st.container(border=True, height="stretch", key="doc_sym_box"):
             st.subheader("Recent home symptoms", icon=":material/monitor_heart:")
             for s in brief["recent_symptoms"] or ["No symptoms logged."]:
-                st.markdown(f"- {s}")
+                st.markdown(f"- {sanitize_markdown_text(str(s), 280)}")
             if brief.get("recent_vitals"):
                 st.markdown("**Home vitals:**")
                 for v in brief["recent_vitals"]:
                     st.caption(
-                        f"• {v.get('timestamp')}: BP {v.get('bp') or '—'} | "
-                        f"Sugar {v.get('sugar') or '—'} | Temp {v.get('temp') or '—'} | SpO2 {v.get('spo2') or '—'}"
+                        f"• {sanitize_plain_text(str(v.get('timestamp', '')), 40)}: "
+                        f"BP {sanitize_plain_text(str(v.get('bp') or '—'), 20)} | "
+                        f"Sugar {sanitize_plain_text(str(v.get('sugar') or '—'), 20)} | "
+                        f"Temp {sanitize_plain_text(str(v.get('temp') or '—'), 20)} | "
+                        f"SpO2 {sanitize_plain_text(str(v.get('spo2') or '—'), 20)}"
                     )
     with col_gaps:
         with st.container(border=True, height="stretch", key="doc_gap_box"):
             st.subheader("Open care gaps", icon=":material/fact_check:")
             for g in brief["care_gaps"] or ["No open care gaps."]:
-                st.markdown(f"- {g}")
+                st.markdown(f"- {sanitize_markdown_text(str(g), 280)}")
 
     with st.container(border=True, key="doc_questions_box"):
         st.subheader("Patient & caregiver questions for visit", icon=":material/forum:")
         for q in brief["patient_caregiver_questions"] or ["No questions submitted."]:
-            st.markdown(f"- {q}")
+            st.markdown(f"- {sanitize_markdown_text(str(q), 300)}")
 
     st.subheader("Next-clinic QR handoff & export", icon=":material/qr_code_2:")
     compact_json, share_link = build_compact_handoff_payload(brief)

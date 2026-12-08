@@ -12,7 +12,7 @@ from typing import Any
 import streamlit as st
 
 from core.authz import is_strict_auth_mode
-from core.extraction import is_byok_allowed, validate_startup_api_key
+from core.gemini_client import validate_startup_api_key
 from core.ingestion import load_demo_patients, load_safety_rules
 from core.language import SUPPORTED_LANGUAGES, t
 from core.storage import (
@@ -61,7 +61,6 @@ def init_session_state() -> None:
     st.session_state.setdefault("high_contrast", False)
     st.session_state.setdefault("voice_enabled", True)
     st.session_state.setdefault("show_landing_overview", True)
-    st.session_state.setdefault("gemini_api_key_input", "")
     st.session_state.setdefault("cloud_ai_consent", False)
     st.session_state.setdefault("redact_cloud_pii", True)
     st.session_state.setdefault("acked_notifs", set())
@@ -94,10 +93,9 @@ def reset_demo_state() -> None:
 
 
 def erase_all_session_data() -> None:
-    """Clear uploaded session data, API keys, consents, notifications, and encrypted files."""
+    """Clear uploaded session data, consents, notifications, and encrypted files."""
     if "session_id" in st.session_state:
         delete_encrypted_session_state(st.session_state["session_id"])
-    st.session_state["gemini_api_key_input"] = ""
     st.session_state["cloud_ai_consent"] = False
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
@@ -219,27 +217,6 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         st.toggle(t("voice_mode_label", lang), key="voice_enabled")
         st.toggle("Show landing overview", key="show_landing_overview")
 
-        if is_byok_allowed():
-            gemini_exp = st.expander(
-                "Local-dev Gemini API key fallback",
-                icon=":material/auto_awesome:",
-                on_change="rerun",
-            )
-            if gemini_exp.open:
-                with gemini_exp:
-                    st.text_input(
-                        "Local-development fallback key",
-                        type="password",
-                        key="gemini_api_key_input",
-                        placeholder="Leave blank for offline demo mode",
-                        max_chars=120,
-                        help="Password-masked local-development fallback used only when GEMINI_API_KEY env/secrets are absent. Never displayed, logged, or saved.",
-                    )
-                    st.caption(
-                        "Local-development fallback only (password-masked; never logged or saved). "
-                        "Uses official google-genai Interactions API with remote retention disabled (`store=False`)."
-                    )
-
         with st.container(horizontal=True):
             if st.button(t("reset_demo_btn", lang), icon=":material/restart_alt:", width="stretch"):
                 reset_demo_state()
@@ -261,7 +238,7 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
 
 def render_hero_and_disclaimer(lang: str = "en") -> None:
     """Display title, non-medical-device disclaimer, startup API key status, and landing hero."""
-    key_ready, startup_msg = validate_startup_api_key(st.session_state.get("gemini_api_key_input", ""))
+    key_ready, startup_msg = validate_startup_api_key()
     with st.container(horizontal=True, vertical_alignment="center"):
         st.title(t("app_title", lang), anchor=False)
         if key_ready:

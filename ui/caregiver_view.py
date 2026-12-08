@@ -13,6 +13,7 @@ from core.authz import ActorContext, authorize_action
 from core.language import SYMPTOM_LABELS, symptom_label, t
 from core.timeline import build_longitudinal_timeline
 from core.validation import (
+    sanitize_markdown_text,
     sanitize_plain_text,
     validate_bp,
     validate_spo2,
@@ -99,7 +100,10 @@ def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext |
                 st.badge(f"{dose.get('slot_label', '')} · {b_label}", icon=b_icon, color=b_color)
                 if med.get("critical"):
                     st.badge("Critical medicine", icon=":material/star:", color="violet")
-            st.markdown(f"**{med.get('clinical_name', '')}** — {med.get('clinical_regimen', '')}")
+            st.markdown(
+                f"**{sanitize_markdown_text(str(med.get('clinical_name', '')), 120)}** — "
+                f"{sanitize_markdown_text(str(med.get('clinical_regimen', '')), 160)}"
+            )
             if dose.get("note"):
                 st.caption(f"Last note: {sanitize_plain_text(dose['note'], 200)}")
 

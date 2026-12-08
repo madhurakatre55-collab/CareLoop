@@ -44,6 +44,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "hi": "प्रोटोटाइप सूचना: CareLoop कोई मेडिकल डिवाइस नहीं है और यह डॉक्टर, फार्मासिस्ट, नर्स या आपातकालीन देखभाल की जगह नहीं लेता। आपातकाल में तुरंत 108 / 112 पर कॉल करें।",
         "mr": "प्रोटोटाइप सूचना: CareLoop हे वैद्यकीय उपकरण नाही आणि ते डॉक्टर, फार्मासिस्ट, परिचारिका किंवा आपत्कालीन सेवेची जागा घेत नाही. आपत्कालीन परिस्थितीत १०८ / ११२ वर कॉल करा.",
     },
+    "ai_extraction_disclaimer": {
+        "en": "AI Verification Notice: Automated document extraction (and offline parsing) may contain errors or omissions. Always verify medicines, doses, allergies, and dates against original hospital records or with a doctor/pharmacist before acting.",
+        "hi": "AI सत्यापन सूचना: स्वचालित दस्तावेज़ निष्कर्षण में त्रुटियाँ या छूटी हुई जानकारी हो सकती है। किसी भी कदम से पहले मूल अस्पताल रिकॉर्ड या डॉक्टर/फार्मासिस्ट से दवाइयों, खुराक, एलर्जी और तारीखों की पुष्टि अवश्य करें।",
+        "mr": "AI पडताळणी सूचना: स्वयंचलित दस्तऐवज विश्लेषणात चुका किंवा उणीवा असू शकतात. कोणतीही कृती करण्यापूर्वी मूळ रुग्णालय कागदपत्रे किंवा डॉक्टर/फार्मासिस्टकडून औषधे, मात्रा, ॲलर्जी आणि तारखांची खात्री करा.",
+    },
     "closed_loop_title": {
         "en": "Closed-loop recovery workflow",
         "hi": "क्लोज्ड-लूप रिकवरी प्रक्रिया",

@@ -18,7 +18,7 @@ from core.ingestion import (
 )
 from core.language import SYMPTOM_LABELS, pick_localized, symptom_label, t
 from core.timeline import build_longitudinal_timeline
-from core.validation import sanitize_plain_text
+from core.validation import sanitize_markdown_text, sanitize_plain_text
 from ui.components import render_risk_banner, render_timeline_section, render_voice_reader
 
 
@@ -35,6 +35,11 @@ def render_document_ingestion_panel(
     st.caption(
         "Upload a discharge summary, outpatient prescription, or lab report (max 5 MB: PDF, PNG, JPG, WEBP, TXT, MD), "
         "paste text, or try a realistic sample document below."
+    )
+    st.warning(
+        t("ai_extraction_disclaimer", lang),
+        title="Verify AI-extracted records",
+        icon=":material/fact_check:",
     )
 
     with st.container(border=True, key=f"{key_prefix}_privacy_consent_box"):
@@ -62,13 +67,11 @@ def render_document_ingestion_panel(
                     if actor is not None:
                         authorize_action(actor, patient, "upload_records")
                     doc = ingest_text_note(sample_info["text"], title=sample_info["filename"])
-                    api_key = st.session_state.get("gemini_api_key_input", "")
                     stats, cycle, warn = coordinator.ingest_and_reconcile(
                         patient=patient,
                         doc=doc,
                         rules=rules,
                         lang=lang,
-                        api_key=api_key,
                         acked_notifs=st.session_state.get("acked_notifs"),
                         cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
                         redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
@@ -82,14 +85,27 @@ def render_document_ingestion_panel(
     last_ingest = st.session_state.pop("last_ingest_summary", None)
     if last_ingest:
         stats, warn = last_ingest
-        st.success(
-            f"{stats['summary']} (Engine: {stats['engine_used']} | "
-            f"+{stats['added_meds']} meds, {stats['resolved_labs']} lab gap(s) resolved)",
-            title="Document processed",
-            icon=":material/check_circle:",
-        )
-        if warn:
-            st.info(warn, icon=":material/info:")
+        safe_summary = sanitize_markdown_text(str(stats.get("summary", "")), max_len=400)
+        safe_engine = sanitize_plain_text(str(stats.get("engine_used", "")), max_len=60)
+        safe_warn = sanitize_markdown_text(str(warn or ""), max_len=360)
+        if stats.get("rejected") or stats.get("engine_used") == "security-rejected":
+            st.error(
+                safe_warn or safe_summary or "Request rejected by security guardrail.",
+                title="Document blocked by security guardrail",
+                icon=":material/gpp_maybe:",
+            )
+        else:
+            st.success(
+                f"{safe_summary} (Engine: {safe_engine} | "
+                f"+{stats['added_meds']} meds, {stats['resolved_labs']} lab gap(s) resolved)",
+                title="Document processed",
+                icon=":material/check_circle:",
+            )
+            if safe_warn:
+                if stats.get("engine_used") == "offline-demo-fallback":
+                    st.warning(safe_warn, title="AI response notice — using safe fallback", icon=":material/warning:")
+                else:
+                    st.info(safe_warn, icon=":material/info:")
 
     with st.form(f"{key_prefix}_doc_upload_form", border=True):
         uploaded = st.file_uploader(
@@ -123,13 +139,11 @@ def render_document_ingestion_panel(
             if doc is None:
                 st.warning("Please upload a file or paste medical text first.", icon=":material/warning:")
             else:
-                api_key = st.session_state.get("gemini_api_key_input", "")
                 stats, cycle, warn = coordinator.ingest_and_reconcile(
                     patient=patient,
                     doc=doc,
                     rules=rules,
                     lang=lang,
-                    api_key=api_key,
                     acked_notifs=st.session_state.get("acked_notifs"),
                     cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
                     redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
@@ -199,10 +213,10 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
     for med in patient.get("medications", []):
         if med.get("flagged_hold"):
             st.error(
-                f"{pick_localized(med.get('plain_schedule', ''), lang)}\n\n"
-                f"**{t('why_label', lang)}:** {pick_localized(med.get('why', ''), lang)}\n\n"
-                f"**{t('warning_label', lang)}:** {pick_localized(med.get('warning', ''), lang)}",
-                title=f"HOLD FOR DOCTOR REVIEW — {med.get('clinical_name')}",
+                f"{sanitize_markdown_text(str(pick_localized(med.get('plain_schedule', ''), lang)), 320)}\n\n"
+                f"**{t('why_label', lang)}:** {sanitize_markdown_text(str(pick_localized(med.get('why', ''), lang)), 240)}\n\n"
+                f"**{t('warning_label', lang)}:** {sanitize_markdown_text(str(pick_localized(med.get('warning', ''), lang)), 240)}",
+                title=f"HOLD FOR DOCTOR REVIEW — {sanitize_plain_text(str(med.get('clinical_name', '')), 120)}",
                 icon=":material/gpp_maybe:",
             )
 
@@ -225,9 +239,9 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
                 if dose.get("confirmed_at"):
                     st.caption(f"{dose['confirmed_at']}")
 
-            st.markdown(f"**{pick_localized(med.get('plain_schedule', ''), lang)}**")
-            st.markdown(f"**{t('why_label', lang)}:** {pick_localized(med.get('why', ''), lang)}")
-            st.caption(f"**{t('warning_label', lang)}:** {pick_localized(med.get('warning', ''), lang)}")
+            st.markdown(f"**{sanitize_markdown_text(str(pick_localized(med.get('plain_schedule', ''), lang)), 320)}**")
+            st.markdown(f"**{t('why_label', lang)}:** {sanitize_markdown_text(str(pick_localized(med.get('why', ''), lang)), 240)}")
+            st.caption(f"**{t('warning_label', lang)}:** {sanitize_markdown_text(str(pick_localized(med.get('warning', ''), lang)), 240)}")
 
             with st.container(horizontal=True):
                 if st.button(
@@ -270,21 +284,24 @@ def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext 
                         color="green" if booked else "orange",
                     )
                     st.caption(f"{fu.get('due_date', '')} ({fu.get('days_remaining', '')}d)")
-                st.markdown(f"**{fu.get('specialty', '')}** — {fu.get('clinician', '')}")
+                st.markdown(
+                    f"**{sanitize_markdown_text(str(fu.get('specialty', '')), 120)}** — "
+                    f"{sanitize_markdown_text(str(fu.get('clinician', '')), 120)}"
+                )
                 for item in fu.get("prep_checklist", []):
-                    st.markdown(f"- {item}")
+                    st.markdown(f"- {sanitize_markdown_text(str(item), 180)}")
 
     col_diet, col_warn = st.columns(2)
     with col_diet:
         with st.container(border=True, height="stretch", key="pat_diet_card"):
             st.subheader(t("diet_heading", lang), icon=":material/restaurant:")
             for tip in pick_localized(patient.get("diet_and_lifestyle", []), lang) or []:
-                st.markdown(f"- {tip}")
+                st.markdown(f"- {sanitize_markdown_text(str(tip), 240)}")
     with col_warn:
         with st.container(border=True, height="stretch", key="pat_warning_card"):
             st.subheader(t("warning_heading", lang), icon=":material/emergency:")
             for warn in pick_localized(patient.get("warning_signs", []), lang) or []:
-                st.markdown(f"- {warn}")
+                st.markdown(f"- {sanitize_markdown_text(str(warn), 240)}")
 
     with st.container(border=True, key="pat_questions_card"):
         st.subheader(t("questions_heading", lang), icon=":material/help_center:")

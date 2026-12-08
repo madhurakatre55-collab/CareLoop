@@ -12,6 +12,7 @@ from core.care_gaps import CareGap
 from core.language import t
 from core.notifications import NotificationItem
 from core.triage import TriageResult
+from core.validation import sanitize_markdown_text, sanitize_plain_text
 
 # Streamlit CCv2 Voice Read-Aloud Component (replaces legacy HTML iframe embeds)
 _VOICE_HTML = """
@@ -133,11 +134,12 @@ def render_voice_reader(
     key: str = "voice_reader",
 ) -> None:
     """Render an accessible browser speech synthesis control using Streamlit CCv2."""
+    safe_spoken = sanitize_plain_text(spoken_text, max_len=1000)
     _VOICE_COMPONENT(
         data={
-            "text": spoken_text,
-            "playLabel": play_label,
-            "stopLabel": stop_label,
+            "text": safe_spoken,
+            "playLabel": sanitize_plain_text(play_label, max_len=80),
+            "stopLabel": sanitize_plain_text(stop_label, max_len=80),
             "lang": lang,
         },
         key=key,
@@ -187,12 +189,13 @@ def render_activity_feed(feed: list[AgentActivityEntry], lang: str = "en") -> No
         color, icon, label = badge_map.get(entry.severity, ("gray", ":material/info:", "Info"))
         with st.container(border=True, key=f"activity_card_{idx}_{entry.entry_id[:20]}"):
             with st.container(horizontal=True, vertical_alignment="center"):
-                st.badge(f"{label} · {entry.agent_name}", icon=icon, color=color)
-                st.caption(entry.timestamp)
-            st.markdown(f"**{entry.action_title}**")
-            st.write(entry.reasoning)
+                st.badge(f"{label} · {sanitize_plain_text(entry.agent_name, 60)}", icon=icon, color=color)
+                st.caption(sanitize_plain_text(entry.timestamp, 40))
+            st.markdown(f"**{sanitize_markdown_text(entry.action_title, 220)}**")
+            st.write(sanitize_markdown_text(entry.reasoning, 400))
             if entry.evidence:
-                st.caption("Evidence: " + " | ".join(entry.evidence))
+                safe_ev = [sanitize_markdown_text(str(item), 180) for item in entry.evidence]
+                st.caption("Evidence: " + " | ".join(safe_ev))
 
 
 def render_notification_center(
