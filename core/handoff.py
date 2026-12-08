@@ -12,6 +12,7 @@ from typing import Any
 import qrcode
 
 from core.adherence import AdherenceSummary
+from core.authz import ActorContext, authorize_action, is_strict_auth_mode
 from core.care_gaps import CareGap
 from core.safety_engine import SafetyAlert
 from core.triage import TriageResult
@@ -72,14 +73,29 @@ def build_handoff_brief(
     safety_alerts: list[SafetyAlert],
     triage: TriageResult,
     care_gaps: list[CareGap],
+    *,
+    actor: ActorContext | None = None,
 ) -> dict[str, Any]:
-    """Assemble minimum-necessary clinical handoff brief with sensitive identifiers masked."""
+    """Assemble minimum-necessary clinical handoff brief after enforcing RBAC & sharing consent."""
+    if actor is not None or is_strict_auth_mode():
+        cap = "generate_own_handoff" if isinstance(actor, ActorContext) and actor.role_key == "patient" else "view_clinical_handoff"
+        authorize_action(actor, patient, cap)
+
+    hide_raw_source = (
+        isinstance(actor, ActorContext)
+        and actor.role_key == "doctor"
+        and not bool(patient.get("sharing_permissions", {}).get("share_raw_docs_with_doctor", False))
+    )
     recent_symptoms = patient.get("symptom_logs", [])[-5:]
     active_meds = [
         {
             "clinical_name": _clean_brief_text(m.get("clinical_name", ""), 120),
             "clinical_regimen": _clean_brief_text(m.get("clinical_regimen", ""), 160),
-            "source_doc": _clean_brief_text(m.get("source_doc", ""), 120),
+            "source_doc": (
+                "Shared medication record (raw upload not shared)"
+                if hide_raw_source
+                else _clean_brief_text(m.get("source_doc", ""), 120)
+            ),
             "flagged_hold": bool(m.get("flagged_hold", False)),
         }
         for m in patient.get("medications", [])
@@ -142,8 +158,15 @@ def build_handoff_brief(
     }
 
 
-def format_handoff_markdown(brief: dict[str, Any]) -> str:
+def format_handoff_markdown(
+    brief: dict[str, Any],
+    *,
+    actor: ActorContext | None = None,
+    patient: dict[str, Any] | None = None,
+) -> str:
     """Render concise clinical handoff brief as masked, neutralized Markdown without raw identifiers."""
+    if actor is not None or (is_strict_auth_mode() and patient is not None):
+        authorize_action(actor, patient, "export_handoff")
     lines = [
         f"# CareLoop Clinician Handoff Brief — {mask_person_initials(brief['patient_name'])} ({brief['age_sex']})",
         f"> {brief['disclaimer']}",
@@ -199,8 +222,15 @@ def format_handoff_markdown(brief: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_export_handoff_json(brief: dict[str, Any]) -> str:
+def build_export_handoff_json(
+    brief: dict[str, Any],
+    *,
+    actor: ActorContext | None = None,
+    patient: dict[str, Any] | None = None,
+) -> str:
     """Serialize minimum-necessary masked JSON export omitting internal patient IDs and raw identifiers."""
+    if actor is not None or (is_strict_auth_mode() and patient is not None):
+        authorize_action(actor, patient, "export_handoff")
     export_obj = {
         "disclaimer": brief.get("disclaimer"),
         "generated_at": brief.get("generated_at"),
@@ -228,11 +258,16 @@ def build_compact_handoff_payload(
     *,
     session_id: str = "",
     ttl_seconds: int = DEFAULT_HANDOFF_TTL_SECONDS,
+    actor: ActorContext | None = None,
+    patient: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """
     Create a strict minimum-necessary QR payload (initials + risk + adherence counts + expiry)
     and a session-bound expiring opaque reference token with zero PHI in URL or QR identifiers.
     """
+    if actor is not None or (is_strict_auth_mode() and patient is not None):
+        cap = "generate_own_handoff" if isinstance(actor, ActorContext) and actor.role_key == "patient" else "export_handoff"
+        authorize_action(actor, patient, cap)
     now_ts = int(time.time())
     expires_ts = now_ts + max(1, int(ttl_seconds))
     opaque_ref = secrets.token_urlsafe(18)

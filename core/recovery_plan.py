@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from core.authz import ActorContext, authorize_action, is_strict_auth_mode
 from core.extraction_validator import (
     LOW_CONFIDENCE_THRESHOLD,
     ExtractedMedicalRecord,
@@ -253,6 +254,15 @@ def apply_extracted_record(
         if warn not in en_warns:
             en_warns.append(warn)
 
+    patient.setdefault("uploaded_documents", []).append(
+        {
+            "internal_file": safe_name,
+            "document_type": validated_rec.document_type,
+            "summary": validated_rec.summary_plain_en,
+            "timestamp": ts,
+        }
+    )
+
     patient.setdefault("timeline_events", []).append(
         {
             "timestamp": ts,
@@ -288,8 +298,11 @@ def confirm_staged_extraction_item(
     item_id: str,
     approve: bool = True,
     rules: dict[str, Any] | None = None,
+    actor: ActorContext | None = None,
 ) -> str:
     """Confirm or discard a staged allergy, critical medicine, dose, follow-up, or emergency contact."""
+    if actor is not None or is_strict_auth_mode():
+        authorize_action(actor, patient, "upload_records")
     pending = patient.setdefault("pending_extraction_confirmations", [])
     target_idx = next((idx for idx, item in enumerate(pending) if item.get("item_id") == item_id), None)
     if target_idx is None:

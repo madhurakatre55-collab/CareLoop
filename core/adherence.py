@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from core.authz import ActorContext, authorize_action
+from core.authz import ActorContext, authorize_action, is_strict_auth_mode
 from core.validation import sanitize_plain_text
 
 
@@ -75,8 +75,8 @@ def update_dose_status(
     if new_status not in {"taken", "missed", "needs_help", "pending"}:
         raise ValueError(f"Invalid dose status '{new_status}'.")
 
-    if actor is not None:
-        cap = "confirm_own_doses" if actor.role_key == "patient" else "log_doses_for_patient"
+    if actor is not None or is_strict_auth_mode():
+        cap = "confirm_own_doses" if isinstance(actor, ActorContext) and actor.role_key == "patient" else "log_doses_for_patient"
         authorize_action(actor, patient, cap)
 
     safe_note = sanitize_plain_text(note, max_len=200) if note else ""

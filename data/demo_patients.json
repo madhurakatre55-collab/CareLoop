@@ -16,17 +16,25 @@
         "mr": "हार्ट स्टेंट प्रक्रियेनंतर घरी विश्रांती आणि साखर व रक्तदाबाचे नियंत्रण."
       },
       "care_circle": {
+        "patient_id": "pat_ramesh_01",
         "patient_actor_id": "usr_pat_ramesh",
+        "caregiver_id": "usr_cg_priya",
         "caregiver_name": "Priya Kulkarni (Daughter)",
         "caregiver_actor_id": "usr_cg_priya",
         "caregiver_phone_label": "Simulated in-app caregiver channel",
+        "clinician_id": "usr_doc_gokhale",
         "clinician_name": "Dr. Aniruddha Gokhale (Cardiology)",
         "clinician_actor_id": "usr_doc_gokhale",
         "rbac_policy": {
-          "patient": ["read_plan", "log_dose", "log_symptom", "upload_document", "add_question"],
-          "caregiver": ["read_plan", "log_dose_for_patient", "log_symptom", "upload_document", "prepare_doctor_update", "view_care_gaps"],
-          "doctor": ["read_handoff", "review_drafts", "approve_escalation_note", "add_clinician_note"]
+          "patient": ["view_plain_recovery_plan", "confirm_own_doses", "report_symptoms", "view_own_timeline", "generate_own_handoff", "manage_sharing_consent"],
+          "caregiver": ["view_care_tasks", "log_doses_for_patient", "view_adherence_and_alerts", "log_symptoms_for_patient", "view_care_gaps", "prepare_doctor_update"],
+          "doctor": ["view_clinical_handoff", "export_handoff", "review_ai_drafts", "approve_or_hold_escalations", "add_clinician_notes"]
         }
+      },
+      "sharing_permissions": {
+        "share_with_caregiver": true,
+        "share_handoff_with_doctor": true,
+        "share_raw_docs_with_doctor": false
       },
       "allergies": [
         {
@@ -423,17 +431,25 @@
         "mr": "उजव्या गुडघ्याच्या शस्त्रक्रियेनंतर घरी विश्रांती, रक्त गोठण्यापासून संरक्षण आणि हलकी फिजिओथेरपी."
       },
       "care_circle": {
+        "patient_id": "pat_sunita_02",
         "patient_actor_id": "usr_pat_sunita",
+        "caregiver_id": "usr_cg_vivek",
         "caregiver_name": "Vivek Deshmukh (Son)",
         "caregiver_actor_id": "usr_cg_vivek",
         "caregiver_phone_label": "Simulated in-app caregiver channel",
+        "clinician_id": "usr_doc_joshi",
         "clinician_name": "Dr. Meenal Joshi (Orthopedics)",
         "clinician_actor_id": "usr_doc_joshi",
         "rbac_policy": {
-          "patient": ["read_plan", "log_dose", "log_symptom", "upload_document", "add_question"],
-          "caregiver": ["read_plan", "log_dose_for_patient", "log_symptom", "upload_document", "prepare_doctor_update", "view_care_gaps"],
-          "doctor": ["read_handoff", "review_drafts", "approve_escalation_note", "add_clinician_note"]
+          "patient": ["view_plain_recovery_plan", "confirm_own_doses", "report_symptoms", "view_own_timeline", "generate_own_handoff", "manage_sharing_consent"],
+          "caregiver": ["view_care_tasks", "log_doses_for_patient", "view_adherence_and_alerts", "log_symptoms_for_patient", "view_care_gaps", "prepare_doctor_update"],
+          "doctor": ["view_clinical_handoff", "export_handoff", "review_ai_drafts", "approve_or_hold_escalations", "add_clinician_notes"]
         }
+      },
+      "sharing_permissions": {
+        "share_with_caregiver": true,
+        "share_handoff_with_doctor": true,
+        "share_raw_docs_with_doctor": false
       },
       "allergies": [
         {
@@ -664,17 +680,25 @@
         "mr": "फुफ्फुसाच्या संसर्गानंतर घरी चांगली सुधारणा; ठरलेल्या गोळ्यांचा कोर्स पूर्ण करणे आणि विश्रांती."
       },
       "care_circle": {
+        "patient_id": "pat_aarav_03",
         "patient_actor_id": "usr_pat_aarav",
+        "caregiver_id": "usr_cg_neha",
         "caregiver_name": "Neha Patil (Spouse)",
         "caregiver_actor_id": "usr_cg_neha",
         "caregiver_phone_label": "Simulated in-app caregiver channel",
+        "clinician_id": "usr_doc_deshpande",
         "clinician_name": "Dr. R. Deshpande (Pulmonology)",
         "clinician_actor_id": "usr_doc_deshpande",
         "rbac_policy": {
-          "patient": ["read_plan", "log_dose", "log_symptom", "upload_document", "add_question"],
-          "caregiver": ["read_plan", "log_dose_for_patient", "log_symptom", "upload_document", "prepare_doctor_update", "view_care_gaps"],
-          "doctor": ["read_handoff", "review_drafts", "approve_escalation_note", "add_clinician_note"]
+          "patient": ["view_plain_recovery_plan", "confirm_own_doses", "report_symptoms", "view_own_timeline", "generate_own_handoff", "manage_sharing_consent"],
+          "caregiver": ["view_care_tasks", "log_doses_for_patient", "view_adherence_and_alerts", "log_symptoms_for_patient", "view_care_gaps", "prepare_doctor_update"],
+          "doctor": ["view_clinical_handoff", "export_handoff", "review_ai_drafts", "approve_or_hold_escalations", "add_clinician_notes"]
         }
+      },
+      "sharing_permissions": {
+        "share_with_caregiver": true,
+        "share_handoff_with_doctor": true,
+        "share_raw_docs_with_doctor": false
       },
       "allergies": [],
       "medications": [

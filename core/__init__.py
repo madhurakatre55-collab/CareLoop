@@ -13,8 +13,13 @@ ROLE_PERMISSIONS = {
             "view_plain_recovery_plan",
             "confirm_own_doses",
             "report_symptoms",
+            "view_own_timeline",
+            "generate_own_handoff",
+            "export_handoff",
             "upload_records",
             "add_doctor_questions",
+            "manage_sharing_consent",
+            "view_raw_documents",
         ],
     },
     "caregiver": {
@@ -22,9 +27,12 @@ ROLE_PERMISSIONS = {
         "capabilities": [
             "view_care_tasks",
             "log_doses_for_patient",
+            "view_adherence_and_alerts",
             "log_symptoms_for_patient",
             "view_care_gaps",
+            "view_own_timeline",
             "prepare_doctor_update",
+            "upload_records",
             "run_guardian_check",
         ],
     },
@@ -32,9 +40,11 @@ ROLE_PERMISSIONS = {
         "label_key": "role_doctor",
         "capabilities": [
             "view_clinical_handoff",
+            "export_handoff",
             "review_ai_drafts",
             "approve_or_hold_escalations",
             "add_clinician_notes",
+            "view_raw_documents",
         ],
     },
 }
