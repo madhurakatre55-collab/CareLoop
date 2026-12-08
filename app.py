@@ -100,7 +100,8 @@ with st.container(border=True, key="careloop_status_strip"):
             st.rerun()
     st.caption(
         f"Active patient: **{active_patient['name']}** | Discharged: {active_patient.get('discharge_date')} | "
-        f"Allergies: {', '.join(a['allergen'] for a in active_patient.get('allergies', [])) or 'None recorded'}"
+        f"Allergies: {', '.join(a['allergen'] for a in active_patient.get('allergies', [])) or 'None recorded'} | "
+        "Dataset: **Synthetic Demo Data (Non-Real)**"
     )
 
 main_col, agent_col = st.columns([1.65, 1.0], gap="large")

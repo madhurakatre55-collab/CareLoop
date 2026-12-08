@@ -1,5 +1,7 @@
 {
   "synthetic_demo_only": true,
+  "data_classification": "SYNTHETIC_DEMO_ONLY_NOT_REAL_PATIENT_DATA",
+  "synthetic_notice": "Fictional demo profiles only — no real patients, documents, phone numbers, or API keys.",
   "patients": [
     {
       "patient_id": "pat_ramesh_01",
