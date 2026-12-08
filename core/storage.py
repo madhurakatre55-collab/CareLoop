@@ -11,6 +11,27 @@ from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
+_EPHEMERAL_SERVER_KEYS: dict[str, bytes] = {}
+
+
+def get_or_create_session_fernet_key(session_id: str) -> bytes:
+    """Resolve an out-of-session Fernet key stored strictly on server memory, never in st.session_state."""
+    sid = "".join(c for c in session_id if c.isalnum() or c in {"-", "_"})[:64] or "default"
+    raw = os.getenv("CARELOOP_STATE_KEY", "").strip()
+    if raw:
+        key_bytes = raw.encode("utf-8")
+        Fernet(key_bytes)
+        return key_bytes
+    if sid not in _EPHEMERAL_SERVER_KEYS:
+        _EPHEMERAL_SERVER_KEYS[sid] = Fernet.generate_key()
+    return _EPHEMERAL_SERVER_KEYS[sid]
+
+
+def revoke_session_fernet_key(session_id: str) -> None:
+    """Erase server-side ephemeral encryption key when session expires or clears."""
+    sid = "".join(c for c in session_id if c.isalnum() or c in {"-", "_"})[:64] or "default"
+    _EPHEMERAL_SERVER_KEYS.pop(sid, None)
+
 
 def resolve_state_dir() -> Path:
     """Resolve an out-of-repo directory for encrypted runtime state."""
@@ -90,7 +111,8 @@ def load_encrypted_session_state(
 
 
 def delete_encrypted_session_state(session_id: str, state_dir: Path | None = None) -> None:
-    """Securely remove session state file if it exists."""
+    """Securely remove session state file and server key if present."""
+    revoke_session_fernet_key(session_id)
     target = _state_file_path(session_id, state_dir)
     if target.is_file():
         try:
