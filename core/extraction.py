@@ -5,8 +5,19 @@ from __future__ import annotations
 import re
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import ValidationError
 
+from core.extraction_validator import (
+    ExtractedAllergy,
+    ExtractedEmergencyContact,
+    ExtractedFollowup,
+    ExtractedLabItem,
+    ExtractedMedicalRecord,
+    ExtractedMedication,
+    ExtractionValidationError,
+    LOW_CONFIDENCE_THRESHOLD,
+    validate_extracted_payload,
+)
 from core.gemini_client import (
     DEFAULT_GEMINI_MODEL,
     FACT_ONLY_SYSTEM_INSTRUCTION,
@@ -26,152 +37,6 @@ from core.gemini_client import (
 )
 from core.ingestion import MAX_TEXT_CHARS, IngestedDocument, sanitize_filename
 from core.validation import sanitize_markdown_text, scrub_secrets
-
-_PROHIBITED_DIRECTIVE_RE = re.compile(
-    r"\b(stop taking|discontinue immediately|double your dose|increase your dose|"
-    r"change your dose|you are diagnosed with|prescribe yourself)\b",
-    re.IGNORECASE,
-)
-_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-class ExtractedMedication(BaseModel):
-    """Structured medication item extracted from a discharge note or prescription."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    clinical_name: str = Field(min_length=2, max_length=120, description="Medicine name and strength, e.g. 'Metformin 500 mg'.")
-    clinical_regimen: str = Field(min_length=1, max_length=160, description="Original prescription regimen, e.g. '500 mg BD after meals'.")
-    drug_class: str = Field(
-        max_length=60,
-        description="Pharmacological class such as biguanide, nsaid, penicillin_antibiotic, antiplatelet, anticoagulant, statin, ppi, ace_inhibitor, analgesic, or other.",
-    )
-    plain_schedule_en: str = Field(min_length=2, max_length=320, description="Warm, jargon-free instruction in English.")
-    plain_schedule_hi: str = Field(default="", max_length=400, description="Plain-language instruction in Hindi.")
-    plain_schedule_mr: str = Field(default="", max_length=400, description="Plain-language instruction in Marathi.")
-    why_en: str = Field(max_length=240, description="Simple explanation of why the patient takes this medicine.")
-    warning_en: str = Field(max_length=240, description="Simple warning signs to report to a doctor.")
-    times: list[str] = Field(default_factory=lambda: ["09:00"], max_length=6, description="Suggested daily times in HH:MM.")
-    critical: bool = Field(default=False, description="True if heart, clot, blood sugar, blood pressure, or infection-course medicine.")
-
-    @field_validator("clinical_name", "clinical_regimen", "drug_class")
-    @classmethod
-    def sanitize_core_fields(cls, v: str) -> str:
-        cleaned = sanitize_markdown_text(v, max_len=160)
-        if not cleaned:
-            raise ValueError("Required medication metadata cannot be blank.")
-        return cleaned
-
-    @field_validator("plain_schedule_en", "plain_schedule_hi", "plain_schedule_mr", "why_en", "warning_en")
-    @classmethod
-    def sanitize_and_guard(cls, v: str) -> str:
-        cleaned = sanitize_markdown_text(v, max_len=400)
-        if _PROHIBITED_DIRECTIVE_RE.search(cleaned):
-            return "Requires doctor or pharmacist verification before taking or changing any dose."
-        return cleaned
-
-    @field_validator("times")
-    @classmethod
-    def validate_times(cls, v: list[str]) -> list[str]:
-        valid = [t for t in v if _TIME_RE.match(t.strip())]
-        return valid or ["09:00"]
-
-
-class ExtractedFollowup(BaseModel):
-    """Structured clinic follow-up instruction."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    specialty: str = Field(min_length=2, max_length=120, description="Clinic or department name.")
-    clinician: str = Field(default="Discharging clinician", max_length=120, description="Doctor name if present.")
-    due_date: str = Field(default="2026-12-12", max_length=20, description="YYYY-MM-DD if stated, otherwise near-term date.")
-    days_remaining: int = Field(default=4, ge=0, le=365, description="Approximate days from today.")
-    booked: bool = Field(default=False, description="Whether already booked.")
-    prep_checklist: list[str] = Field(default_factory=list, max_length=10, description="Preparation items for the visit.")
-
-    @field_validator("specialty", "clinician")
-    @classmethod
-    def sanitize_fu_text(cls, v: str) -> str:
-        cleaned = sanitize_markdown_text(v, max_len=120)
-        if not cleaned:
-            raise ValueError("Follow-up field cannot be empty.")
-        return cleaned
-
-    @field_validator("prep_checklist")
-    @classmethod
-    def sanitize_prep(cls, items: list[str]) -> list[str]:
-        return [c for c in (sanitize_markdown_text(i, max_len=180) for i in items) if c]
-
-    @field_validator("due_date")
-    @classmethod
-    def validate_date(cls, v: str) -> str:
-        return v if _DATE_RE.match(v.strip()) else "2026-12-12"
-
-
-class ExtractedLabItem(BaseModel):
-    """Structured lab order or uploaded lab test result."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    test_name: str = Field(min_length=2, max_length=160, description="Name of the lab test or panel.")
-    status: Literal["uploaded", "missing"] = Field(description="'uploaded' if numeric results are reported, 'missing' if ordered for later.")
-    summary: str = Field(max_length=320, description="Short neutral summary of findings or requirement.")
-    due_date: str = Field(default="2026-12-10", max_length=20, description="Relevant report or due date.")
-
-    @field_validator("test_name")
-    @classmethod
-    def clean_test_name(cls, v: str) -> str:
-        cleaned = sanitize_markdown_text(v, max_len=160)
-        if not cleaned:
-            raise ValueError("Lab test_name cannot be empty.")
-        return cleaned
-
-    @field_validator("summary")
-    @classmethod
-    def clean_lab_summary(cls, v: str) -> str:
-        return sanitize_markdown_text(v, max_len=320)
-
-
-class ExtractedMedicalRecord(BaseModel):
-    """Strict JSON schema for Gemini structured extraction."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    document_type: Literal["discharge_summary", "prescription", "lab_report", "clinic_note"]
-    summary_plain_en: str = Field(min_length=2, max_length=500, description="Clear, non-diagnostic plain-language summary of what this document contains.")
-    allergies_mentioned: list[str] = Field(default_factory=list, max_length=20, description="Any allergies explicitly listed.")
-    medications: list[ExtractedMedication] = Field(default_factory=list, max_length=25)
-    followups: list[ExtractedFollowup] = Field(default_factory=list, max_length=10)
-    labs: list[ExtractedLabItem] = Field(default_factory=list, max_length=20)
-    diet_and_lifestyle_en: list[str] = Field(default_factory=list, max_length=15)
-    warning_signs_en: list[str] = Field(default_factory=list, max_length=15)
-
-    @field_validator("summary_plain_en")
-    @classmethod
-    def guard_summary(cls, v: str) -> str:
-        cleaned = sanitize_markdown_text(v, max_len=500)
-        if not cleaned:
-            raise ValueError("Document summary cannot be empty.")
-        if _PROHIBITED_DIRECTIVE_RE.search(cleaned):
-            return "Document organized for review. Confirm all medication instructions with your doctor."
-        return cleaned
-
-    @field_validator("allergies_mentioned")
-    @classmethod
-    def clean_allergies(cls, items: list[str]) -> list[str]:
-        return [c for c in (sanitize_markdown_text(i, max_len=80) for i in items) if c]
-
-    @field_validator("diet_and_lifestyle_en", "warning_signs_en")
-    @classmethod
-    def guard_lists(cls, items: list[str]) -> list[str]:
-        out: list[str] = []
-        for item in items:
-            cleaned = sanitize_markdown_text(item, max_len=240)
-            if cleaned and not _PROHIBITED_DIRECTIVE_RE.search(cleaned):
-                out.append(cleaned)
-        return out
-
 
 EXTRACTION_SYSTEM_INSTRUCTION = FACT_ONLY_SYSTEM_INSTRUCTION
 
@@ -322,9 +187,13 @@ def extract_offline_demo(doc: IngestedDocument) -> ExtractedMedicalRecord:
 
     for keywords, cname, reg, dclass, p_en, p_hi, p_mr, why_en, warn_en, times, crit in known_drug_catalog:
         if any(k in lower for k in keywords):
+            dose_part = reg.split(" BD")[0].split(" OD")[0].split(" SOS")[0].strip()
+            freq_part = "BD" if "BD" in reg else ("OD" if "OD" in reg else "SOS")
             meds.append(
                 ExtractedMedication(
                     clinical_name=cname,
+                    dose=dose_part,
+                    frequency=freq_part,
                     clinical_regimen=reg,
                     drug_class=dclass,
                     plain_schedule_en=p_en,
@@ -334,6 +203,7 @@ def extract_offline_demo(doc: IngestedDocument) -> ExtractedMedicalRecord:
                     warning_en=warn_en,
                     times=times,
                     critical=crit,
+                    confidence=0.95,
                 )
             )
 
@@ -461,13 +331,13 @@ def extract_medical_document(
                 summary_plain_en="Upload blocked by security guardrail; document was not processed.",
             )
             return blocked_record, "security-rejected", sanitize_markdown_text(str(inj_err), max_len=360)
-        except GeminiResponseValidationError:
+        except (GeminiResponseValidationError, ExtractionValidationError, ValidationError):
             fallback = extract_offline_demo(doc)
             return (
                 fallback,
                 "offline-demo-fallback",
-                "AI extraction returned an invalid or incomplete response and was blocked safely; "
-                "processed with offline fallback parser. Verify every field against the original record.",
+                "AI extraction returned an invalid, incomplete, or unsafe response and was blocked by validation; "
+                "your uploaded document has been preserved temporarily for recovery or manual review.",
             )
         except GeminiClientError as exc:
             fallback = extract_offline_demo(doc)
