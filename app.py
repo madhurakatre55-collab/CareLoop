@@ -28,6 +28,7 @@ from ui.layout import (
 )
 from ui.patient_view import render_patient_view
 
+# Load local-only environment overrides; .env is excluded from version control.
 load_dotenv()
 
 st.set_page_config(
@@ -36,9 +37,11 @@ st.set_page_config(
     layout="wide",
 )
 
+# Initialize isolated session state before any role or patient data is rendered.
 init_session_state()
 apply_accessibility_theme()
 
+# Shared top navigation owns role, patient, language, and utility controls.
 selected_role, active_patient, lang = render_sidebar()
 actor = resolve_session_actor(
     selected_role,
@@ -104,23 +107,21 @@ with st.container(border=True, key="careloop_status_strip"):
         "Dataset: **Synthetic Demo Data (Non-Real)**"
     )
 
-main_col, agent_col = st.columns([1.65, 1.0], gap="large")
+# Render one focused role workspace instead of mixing role content on the same page.
+try:
+    if selected_role == "Patient view":
+        authorize_action(actor, active_patient, "view_plain_recovery_plan")
+        render_patient_view(active_patient, cycle, coordinator, rules, lang, actor=actor)
+    elif selected_role == "Caregiver view":
+        authorize_action(actor, active_patient, "view_care_tasks")
+        render_caregiver_view(active_patient, cycle, coordinator, rules, lang, actor=actor)
+    else:
+        authorize_action(actor, active_patient, "view_clinical_handoff")
+        render_doctor_view(active_patient, cycle, lang, actor=actor)
+except PermissionError as auth_err:
+    st.error(str(auth_err), title="Access denied", icon=":material/lock:")
 
-with main_col:
-    try:
-        if selected_role == "Patient view":
-            authorize_action(actor, active_patient, "view_plain_recovery_plan")
-            render_patient_view(active_patient, cycle, coordinator, rules, lang, actor=actor)
-        elif selected_role == "Caregiver view":
-            authorize_action(actor, active_patient, "view_care_tasks")
-            render_caregiver_view(active_patient, cycle, coordinator, rules, lang, actor=actor)
-        else:
-            authorize_action(actor, active_patient, "view_clinical_handoff")
-            render_doctor_view(active_patient, cycle, lang, actor=actor)
-    except PermissionError as auth_err:
-        st.error(str(auth_err), title="Access denied", icon=":material/lock:")
-
-with agent_col:
+with st.expander("Recovery agent activity", icon=":material/smart_toy:", expanded=False):
     agent_tabs = st.segmented_control(
         "Guardian panel",
         options=["nav_activity", "nav_notifications"],

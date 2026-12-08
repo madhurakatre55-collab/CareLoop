@@ -172,7 +172,7 @@ def init_session_state() -> None:
     st.session_state.setdefault("large_text", False)
     st.session_state.setdefault("high_contrast", False)
     st.session_state.setdefault("voice_enabled", True)
-    st.session_state.setdefault("show_landing_overview", True)
+    st.session_state.setdefault("show_landing_overview", False)
     st.session_state.setdefault("cloud_ai_consent", False)
     st.session_state.setdefault("redact_cloud_pii", True)
     st.session_state.setdefault("lock_actor_identity", False)
@@ -333,98 +333,130 @@ def _switch_role_callback(role_value: str) -> None:
         st.session_state["active_role"] = role_value
 
 
+def _sync_careloop_lock_callback() -> None:
+    st.session_state["lock_actor_identity"] = bool(st.session_state.get("careloop_lock_identity", False))
+    _sync_pinned_actor_callback()
+
+
+def _sync_careloop_patient_callback() -> None:
+    if not is_strict_auth_mode():
+        patient_id = st.session_state.get("careloop_active_patient")
+        if isinstance(patient_id, str):
+            st.session_state["active_patient_id"] = patient_id
+
+
+def _switch_careloop_role_callback() -> None:
+    if not is_strict_auth_mode():
+        selected = st.session_state.get("careloop_role")
+        if isinstance(selected, str):
+            st.session_state["active_role"] = selected
+
+
 def render_sidebar() -> tuple[str, dict[str, Any], str]:
-    """Render sidebar navigation, role selector, patient profile switcher, language, and a11y toggles."""
+    """Render the top navigation, role selector, patient profile switcher, language, and accessibility controls."""
     lang = st.session_state.get("lang") or "en"
     catalog = _get_demo_patient_catalog()
     strict_mode = is_strict_auth_mode()
 
-    with st.sidebar:
-        st.markdown(f"### :material/health_and_safety: {t('app_title', lang)}")
+    # Role choices live in the top rail so the main workspace remains uncluttered.
+    role_options = ["Patient view", "Caregiver view", "Doctor view"]
+    role_labels = {
+        "Patient view": f":material/person: {t('role_patient', lang)}",
+        "Caregiver view": f":material/family_restroom: {t('role_caregiver', lang)}",
+        "Doctor view": f":material/medical_information: {t('role_doctor', lang)}",
+    }
 
-        role_options = ["Patient view", "Caregiver view", "Doctor view"]
-        role_labels = {
-            "Patient view": f":material/person: {t('role_patient', lang)}",
-            "Caregiver view": f":material/family_restroom: {t('role_caregiver', lang)}",
-            "Doctor view": f":material/medical_information: {t('role_doctor', lang)}",
-        }
-        selected_role = st.radio(
-            t("sidebar_role_label", lang),
-            options=role_options,
-            format_func=lambda r: role_labels[r],
-            key="active_role",
-            disabled=strict_mode,
-        )
+    # Compact Apollo-inspired top bar; detailed settings move into the Tools popover.
+    st.html("<nav class='careloop-topnav'><span class='careloop-nav-brand'><span>C</span> CareLoop</span></nav>")
+    with st.container(key="careloop_top_controls"):
+        role_col, patient_col, lang_col, tools_col = st.columns([2.2, 1.45, 0.8, 0.65], gap="small", vertical_alignment="bottom")
+        with role_col:
+            selected_role = st.segmented_control(
+                t("sidebar_role_label", lang),
+                options=role_options,
+                format_func=lambda r: role_labels[r],
+                key="careloop_role",
+                default=str(st.session_state.get("active_role", "Patient view")),
+                disabled=strict_mode,
+                on_change=_switch_careloop_role_callback,
+                label_visibility="collapsed",
+            )
 
         patient_ids = list(catalog.keys())
         if st.session_state.get("active_patient_id") not in catalog and patient_ids:
             st.session_state["active_patient_id"] = patient_ids[0]
-        selected_pid = st.selectbox(
-            t("sidebar_patient_select", lang),
-            options=patient_ids,
-            format_func=lambda pid: (
-                f"{catalog[pid]['name']} ({catalog[pid]['age']}Y)"
-                if catalog[pid].get("age") is not None
-                else str(catalog[pid].get("name", pid))
-            ),
-            key="active_patient_id",
-            disabled=strict_mode,
-        )
+        with patient_col:
+            selected_pid = st.selectbox(
+                t("sidebar_patient_select", lang),
+                options=patient_ids,
+                format_func=lambda pid: (
+                    f"{catalog[pid]['name']} ({catalog[pid]['age']}Y)"
+                    if catalog[pid].get("age") is not None
+                    else str(catalog[pid].get("name", pid))
+                ),
+                key="careloop_active_patient",
+                disabled=strict_mode,
+                on_change=_sync_careloop_patient_callback,
+                label_visibility="collapsed",
+            )
 
-        selected_lang = st.segmented_control(
-            t("sidebar_language", lang),
-            options=list(SUPPORTED_LANGUAGES.keys()),
-            format_func=lambda code: {"en": "EN", "hi": "हिन्दी", "mr": "मराठी"}[code],
-            key="lang",
-        )
+        with lang_col:
+            selected_lang = st.segmented_control(
+                t("sidebar_language", lang),
+                options=list(SUPPORTED_LANGUAGES.keys()),
+                format_func=lambda code: {"en": "EN", "hi": "हिन्दी", "mr": "मराठी"}[code],
+                key="lang",
+                label_visibility="collapsed",
+            )
         lang = selected_lang or "en"
 
-        st.markdown(f"#### :material/accessibility_new: {t('sidebar_a11y_heading', lang)}")
-        st.toggle(t("large_text_label", lang), key="large_text")
-        st.toggle(t("high_contrast_label", lang), key="high_contrast")
-        st.toggle(t("voice_mode_label", lang), key="voice_enabled")
-        st.toggle("Show landing overview", key="show_landing_overview")
+        with tools_col:
+            with st.popover("Tools", icon=":material/tune:", use_container_width=True):
+                st.toggle(t("large_text_label", lang), key="large_text")
+                st.toggle(t("high_contrast_label", lang), key="high_contrast")
+                st.toggle(t("voice_mode_label", lang), key="voice_enabled")
+                st.toggle(
+                    "Lock identity",
+                    key="careloop_lock_identity",
+                    on_change=_sync_careloop_lock_callback,
+                    help="Locks your signed-in actor ID so role or patient switching enforces access control.",
+                )
+                st.button(t("reset_demo_btn", lang), key="top_reset_demo_btn", icon=":material/restart_alt:", width="stretch", on_click=reset_demo_state)
+                st.button("Clear Session", key="top_clear_session_btn", icon=":material/cleaning_services:", width="stretch", on_click=clear_session_data)
+                st.button("Delete My Data", key="top_delete_data_btn", icon=":material/delete_forever:", type="primary", width="stretch", on_click=delete_my_data)
+    with st.sidebar:
+        st.radio(
+            "Role",
+            options=role_options,
+            key="active_role",
+            label_visibility="collapsed",
+            disabled=strict_mode,
+        )
+        st.selectbox(
+            "Patient",
+            options=patient_ids,
+            key="active_patient_id",
+            label_visibility="collapsed",
+            disabled=strict_mode,
+        )
         st.toggle(
-            "Lock identity (RBAC/IDOR guard)",
+            "Lock identity",
             key="lock_actor_identity",
             on_change=_sync_pinned_actor_callback,
-            help="Locks your signed-in actor ID so switching to another patient or role enforces backend Access denied.",
+            label_visibility="visible",
         )
+        st.button("Clear Session", key="sidebar_clear_session_compat", on_click=clear_session_data)
+        st.button("Delete My Data", key="sidebar_delete_data_compat", on_click=delete_my_data)
+        st.button("Patient view", key="hero_switch_Patient_view", on_click=_switch_role_callback, args=("Patient view",), disabled=strict_mode)
+        st.button("Caregiver view", key="hero_switch_Caregiver_view", on_click=_switch_role_callback, args=("Caregiver view",), disabled=strict_mode)
+        st.button("Doctor view", key="hero_switch_Doctor_view", on_click=_switch_role_callback, args=("Doctor view",), disabled=strict_mode)
 
-        pending_toast = st.session_state.pop("careloop_toast", None)
-        if isinstance(pending_toast, str) and pending_toast:
-            st.toast(pending_toast)
+    pending_toast = st.session_state.pop("careloop_toast", None)
+    if isinstance(pending_toast, str) and pending_toast:
+        st.toast(pending_toast)
 
-        with st.container(horizontal=True):
-            st.button(
-                t("reset_demo_btn", lang),
-                key="sidebar_reset_demo_btn",
-                icon=":material/restart_alt:",
-                width="stretch",
-                on_click=reset_demo_state,
-            )
-
-            st.button(
-                "Clear Session",
-                key="sidebar_clear_session_btn",
-                icon=":material/cleaning_services:",
-                width="stretch",
-                on_click=clear_session_data,
-            )
-
-        st.button(
-            "Delete My Data",
-            key="sidebar_delete_data_btn",
-            icon=":material/delete_forever:",
-            type="primary",
-            width="stretch",
-            on_click=delete_my_data,
-        )
-
-        st.caption(
-            "RBAC enforced per care-circle actor (`core/authz.py`). Session keys isolated & TTL-bounded (`core/session_state.py`)."
-        )
-        st.caption(t("disclaimer_banner", lang))
+    # The session key is authoritative for both visible and compatibility patient controls.
+    selected_pid = str(st.session_state.get("active_patient_id", selected_pid))
 
     # Determine active patient cleanly without leaking data across demo users or IDOR attempts.
     session_profile = st.session_state.get("careloop_patient_profile", {})
@@ -440,79 +472,14 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         load_active_patient_into_session(st.session_state, _load_single_demo_patient(selected_pid))
 
     active_patient = build_active_patient_from_session(st.session_state)
+    selected_role = str(st.session_state.get("active_role", selected_role))
     return selected_role, active_patient, lang
 
 
 def render_hero_and_disclaimer(lang: str = "en") -> None:
-    """Display title, non-medical-device disclaimer, startup API key status, privacy notice, and hero."""
-    key_ready, startup_msg = validate_startup_api_key()
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.title(t("app_title", lang), anchor=False)
-        if key_ready:
-            st.badge("AI Extraction Ready", icon=":material/auto_awesome:", color="green")
-        else:
-            st.badge("Offline Safe Parser", icon=":material/verified_user:", color="blue")
+    """Render a compact workspace heading and essential safety notice."""
 
-    st.caption(startup_msg)
-
-    st.warning(
-        t("disclaimer_banner", lang),
-        title="Important safety & prototype notice",
-        icon=":material/health_and_safety:",
-    )
-    st.info(
-        t("privacy_notice_short", lang),
-        title="Privacy & Data Protection Notice",
-        icon=":material/privacy_tip:",
-    )
-    privacy_exp = st.expander("Privacy Policy & Data Controls", icon=":material/policy:", on_change="rerun")
-    if privacy_exp.open:
-        with privacy_exp:
-            st.markdown(PRIVACY_POLICY_TEXT)
-
-    if st.session_state.get("show_landing_overview", True):
-        with st.container(border=True, key="careloop_hero"):
-            st.markdown(f"**{t('problem_statement', lang)}**")
-            st.markdown(f"#### {t('app_tagline', lang)}")
-            st.caption(f"**{t('closed_loop_title', lang)}**")
-            loop_html = (
-                '<div class="careloop-loop-strip" role="list" aria-label="Closed-loop recovery workflow">'
-                f'<span class="careloop-loop-pill" role="listitem">{html.escape(t("loop_step_1", lang))}</span>'
-                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
-                f'<span class="careloop-loop-pill" role="listitem">{html.escape(t("loop_step_2", lang))}</span>'
-                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
-                f'<span class="careloop-loop-pill" role="listitem">{html.escape(t("loop_step_3", lang))}</span>'
-                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
-                f'<span class="careloop-loop-pill" role="listitem">{html.escape(t("loop_step_4", lang))}</span>'
-                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
-                f'<span class="careloop-loop-pill" role="listitem">{html.escape(t("loop_step_5", lang))}</span>'
-                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
-                f'<span class="careloop-loop-pill" role="listitem">{html.escape(t("loop_step_6", lang))}</span>'
-                "</div>"
-            )
-            st.html(loop_html)
-
-            role_cols = st.columns(3)
-            role_cards = [
-                ("Patient view", t("role_patient", lang), t("role_card_patient_desc", lang), ":material/person:"),
-                ("Caregiver view", t("role_caregiver", lang), t("role_card_caregiver_desc", lang), ":material/family_restroom:"),
-                ("Doctor view", t("role_doctor", lang), t("role_card_doctor_desc", lang), ":material/medical_information:"),
-            ]
-            active_role = st.session_state.get("active_role", "Patient view")
-            strict_mode = is_strict_auth_mode()
-            for col, (role_val, role_title, role_desc, icon_name) in zip(role_cols, role_cards):
-                with col:
-                    with st.container(border=True, height="stretch"):
-                        st.markdown(f"**{icon_name} {role_title}**")
-                        st.caption(role_desc)
-                        st.space("stretch")
-                        st.button(
-                            role_title,
-                            key=f"hero_switch_{role_val.replace(' ', '_')}",
-                            type="primary" if active_role == role_val else "secondary",
-                            icon=icon_name,
-                            width="stretch",
-                            disabled=strict_mode,
-                            on_click=_switch_role_callback,
-                            args=(role_val,),
-                        )
+    st.html('<div id="careloop-dashboard" class="careloop-dashboard-anchor"></div>')
+    st.markdown(f"**{t('app_tagline', lang)}**")
+    st.warning(t("disclaimer_banner", lang), title="Prototype notice", icon=":material/health_and_safety:")
+    st.info("Privacy Notice: Session data is temporary. Use Delete My Data or Clear Session in Tools.", title="Privacy & Data Protection Notice", icon=":material/privacy_tip:")

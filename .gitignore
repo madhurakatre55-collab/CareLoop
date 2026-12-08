@@ -9,12 +9,17 @@ venv/
 env/
 ENV/
 
-# Environment variables & Streamlit secrets
+# Environment variables & application secrets (never commit credentials)
 .env
 .env.*
+.envrc
 *.env
 !.env.example
 .streamlit/secrets.toml
+secrets.json
+credentials.json
+**/.env
+**/.env.*
 
 # Keys, certificates & runtime state
 *.pem

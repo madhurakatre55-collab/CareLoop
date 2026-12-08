@@ -386,23 +386,13 @@ def render_patient_view(
 
     render_risk_banner(cycle.sentinel.triage, lang=lang)
 
-    if st.session_state.get("voice_enabled", True):
-        with st.container(border=True, key="patient_voice_panel"):
-            st.markdown(f"**{t('voice_mode_label', lang)}**")
-            render_voice_reader(
-                spoken_text=cycle.spoken_summary,
-                play_label=t("listen_plan_btn", lang),
-                stop_label=t("stop_audio_btn", lang),
-                lang=lang,
-                key=f"voice_{patient['patient_id']}_{lang}",
-            )
-
-    sub_options = ["nav_overview", "nav_symptoms", "nav_documents", "nav_timeline"]
+    # Category tabs behave as separate views: no long in-page panel stacking.
+    sub_options = ["nav_overview", "nav_symptoms", "nav_documents", "nav_timeline", "nav_voice"]
     selected_tab = st.segmented_control(
         "Patient sections",
         options=sub_options,
         default="nav_overview",
-        format_func=lambda k: t(k, lang),
+        format_func=lambda k: "Voice" if k == "nav_voice" else t(k, lang),
         label_visibility="collapsed",
         key=f"pat_subnav_{patient['patient_id']}",
     )
@@ -415,6 +405,19 @@ def render_patient_view(
         _render_symptom_checkin(patient, lang, actor=actor)
     elif active_tab == "nav_documents":
         render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="pat", actor=actor)
+    # Voice playback is isolated from the recovery overview as its own category page.
+    elif active_tab == "nav_voice":
+        st.subheader(t("voice_mode_label", lang), icon=":material/record_voice_over:")
+        if not st.session_state.get("voice_enabled", True):
+            st.info("Enable Voice read-aloud in Tools to use this page.")
+        else:
+            render_voice_reader(
+                spoken_text=cycle.spoken_summary,
+                play_label=t("listen_plan_btn", lang),
+                stop_label=t("stop_audio_btn", lang),
+                lang=lang,
+                key=f"voice_{patient['patient_id']}_{lang}",
+            )
     else:
         render_timeline_section(build_longitudinal_timeline(patient, actor=actor), lang=lang)
 
