@@ -64,6 +64,8 @@ def init_session_state() -> None:
     st.session_state.setdefault("cloud_ai_consent", False)
     st.session_state.setdefault("redact_cloud_pii", True)
     st.session_state.setdefault("session_uploaded_bytes", 0)
+    st.session_state.setdefault("failed_extraction_recovery", None)
+    st.session_state.setdefault("last_extraction_debug", None)
     st.session_state.setdefault("acked_notifs", set())
     st.session_state.setdefault("extra_activity_entries", [])
 
@@ -88,6 +90,8 @@ def reset_demo_state() -> None:
     patients = load_demo_patients()
     st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
     st.session_state["session_uploaded_bytes"] = 0
+    st.session_state["failed_extraction_recovery"] = None
+    st.session_state["last_extraction_debug"] = None
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
     if "session_id" in st.session_state:
@@ -100,6 +104,8 @@ def erase_all_session_data() -> None:
         delete_encrypted_session_state(st.session_state["session_id"])
     st.session_state["cloud_ai_consent"] = False
     st.session_state["session_uploaded_bytes"] = 0
+    st.session_state["failed_extraction_recovery"] = None
+    st.session_state["last_extraction_debug"] = None
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
     patients = load_demo_patients()

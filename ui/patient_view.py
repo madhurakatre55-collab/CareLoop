@@ -10,16 +10,107 @@ import streamlit as st
 from agents.care_coordinator_agent import CareCoordinatorAgent, GuardianCycleResult
 from core.adherence import update_dose_status
 from core.authz import ActorContext, authorize_action
+from core.extraction_validator import ExtractionValidationError, is_debug_view_allowed
 from core.ingestion import (
     MAX_TEXT_CHARS,
+    IngestedDocument,
     get_sample_documents,
     ingest_text_note,
     ingest_uploaded_file,
 )
 from core.language import SYMPTOM_LABELS, pick_localized, symptom_label, t
+from core.recovery_plan import confirm_staged_extraction_item
 from core.timeline import build_longitudinal_timeline
 from core.validation import sanitize_markdown_text, sanitize_plain_text
 from ui.components import render_risk_banner, render_timeline_section, render_voice_reader
+
+
+def _render_pending_confirmations(
+    patient: dict[str, Any],
+    rules: dict[str, Any],
+    key_prefix: str,
+    actor: ActorContext | None = None,
+) -> None:
+    """Require explicit user confirmation for allergies, critical meds, doses, follow-ups, and emergency contacts."""
+    pending = patient.get("pending_extraction_confirmations", [])
+    if not pending:
+        return
+
+    with st.container(border=True, key=f"{key_prefix}_pending_confirm_box"):
+        st.subheader("Confirm extracted health details before applying", icon=":material/fact_check:")
+        st.caption(
+            "CareLoop holds AI-extracted allergies, critical medicines, doses, follow-up dates, emergency contacts, "
+            "and any low-confidence fields until you confirm them."
+        )
+        for idx, item in enumerate(list(pending)):
+            item_id = str(item.get("item_id", f"idx_{idx}"))
+            low_conf = bool(item.get("low_confidence", False))
+            conf_pct = int(float(item.get("confidence", 0.0)) * 100)
+            cat_label = sanitize_plain_text(str(item.get("category", "")).replace("_", " ").title(), 40)
+            label = sanitize_markdown_text(str(item.get("label", "")), 140)
+            detail = sanitize_markdown_text(str(item.get("detail", "")), 280)
+
+            with st.container(border=True, key=f"{key_prefix}_conf_card_{item_id}"):
+                with st.container(horizontal=True, vertical_alignment="center"):
+                    st.badge(cat_label, icon=":material/verified:", color="blue")
+                    if low_conf:
+                        st.badge(f"LOW CONFIDENCE ({conf_pct}%) — VERIFY", icon=":material/warning:", color="red")
+                    else:
+                        st.badge(f"Confidence: {conf_pct}%", icon=":material/check:", color="green")
+                st.markdown(f"**{label}**")
+                st.caption(detail)
+                with st.container(horizontal=True):
+                    if st.button(
+                        "Confirm & add",
+                        key=f"{key_prefix}_confirm_{item_id}",
+                        type="primary",
+                        icon=":material/check:",
+                    ):
+                        if actor is not None:
+                            authorize_action(actor, patient, "upload_records")
+                        msg = confirm_staged_extraction_item(patient, item_id, approve=True, rules=rules)
+                        st.toast(msg)
+                        st.rerun()
+                    if st.button(
+                        "Discard",
+                        key=f"{key_prefix}_discard_{item_id}",
+                        icon=":material/delete_outline:",
+                    ):
+                        if actor is not None:
+                            authorize_action(actor, patient, "upload_records")
+                        msg = confirm_staged_extraction_item(patient, item_id, approve=False, rules=rules)
+                        st.toast(msg)
+                        st.rerun()
+
+
+def _run_document_ingestion(
+    patient: dict[str, Any],
+    doc: IngestedDocument,
+    coordinator: CareCoordinatorAgent,
+    rules: dict[str, Any],
+    lang: str,
+) -> None:
+    stats, cycle, warn = coordinator.ingest_and_reconcile(
+        patient=patient,
+        doc=doc,
+        rules=rules,
+        lang=lang,
+        acked_notifs=st.session_state.get("acked_notifs"),
+        cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
+        redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
+    )
+    st.session_state["extra_activity_entries"] = (
+        cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
+    )[:12]
+    st.session_state["last_ingest_summary"] = (stats, warn)
+    st.session_state["last_extraction_debug"] = stats.get("validation_debug")
+    if stats.get("engine_used") == "offline-demo-fallback":
+        st.session_state["failed_extraction_recovery"] = {
+            "doc": doc,
+            "error_summary": sanitize_plain_text(str(warn or "AI extraction returned an invalid response."), 280),
+        }
+    elif stats.get("engine_used") != "security-rejected":
+        st.session_state["failed_extraction_recovery"] = None
 
 
 def render_document_ingestion_panel(
@@ -68,19 +159,7 @@ def render_document_ingestion_panel(
                     if actor is not None:
                         authorize_action(actor, patient, "upload_records")
                     doc = ingest_text_note(sample_info["text"], title=sample_info["filename"])
-                    stats, cycle, warn = coordinator.ingest_and_reconcile(
-                        patient=patient,
-                        doc=doc,
-                        rules=rules,
-                        lang=lang,
-                        acked_notifs=st.session_state.get("acked_notifs"),
-                        cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
-                        redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
-                    )
-                    st.session_state["extra_activity_entries"] = (
-                        cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
-                    )[:12]
-                    st.session_state["last_ingest_summary"] = (stats, warn)
+                    _run_document_ingestion(patient, doc, coordinator, rules, lang)
                     st.rerun()
 
     last_ingest = st.session_state.pop("last_ingest_summary", None)
@@ -89,6 +168,8 @@ def render_document_ingestion_panel(
         safe_summary = sanitize_markdown_text(str(stats.get("summary", "")), max_len=400)
         safe_engine = sanitize_plain_text(str(stats.get("engine_used", "")), max_len=60)
         safe_warn = sanitize_markdown_text(str(warn or ""), max_len=360)
+        low_fields = stats.get("low_confidence_fields") or []
+        staged_cnt = int(stats.get("staged_confirmations", 0))
         if stats.get("rejected") or stats.get("engine_used") == "security-rejected":
             st.error(
                 safe_warn or safe_summary or "Request rejected by security guardrail.",
@@ -98,15 +179,55 @@ def render_document_ingestion_panel(
         else:
             st.success(
                 f"{safe_summary} (Engine: {safe_engine} | "
-                f"+{stats['added_meds']} meds, {stats['resolved_labs']} lab gap(s) resolved)",
+                f"+{stats['added_meds']} meds, {stats['resolved_labs']} lab gap(s) resolved"
+                + (f", {staged_cnt} awaiting confirmation" if staged_cnt else "")
+                + ")",
                 title="Document processed",
                 icon=":material/check_circle:",
             )
+            if low_fields:
+                reasons = " | ".join(sanitize_plain_text(str(f.get("reason", "")), 140) for f in low_fields)
+                st.warning(
+                    f"Low-confidence fields detected and NOT automatically applied: {reasons}",
+                    title="Low-confidence extraction flagged",
+                    icon=":material/warning:",
+                )
             if safe_warn:
                 if stats.get("engine_used") == "offline-demo-fallback":
                     st.warning(safe_warn, title="AI response notice — using safe fallback", icon=":material/warning:")
                 else:
                     st.info(safe_warn, icon=":material/info:")
+
+    recovery = st.session_state.get("failed_extraction_recovery")
+    if isinstance(recovery, dict) and isinstance(recovery.get("doc"), IngestedDocument):
+        rec_doc: IngestedDocument = recovery["doc"]
+        with st.container(border=True, key=f"{key_prefix}_recovery_box"):
+            st.warning(
+                f"Previous AI extraction did not validate cleanly ({recovery.get('error_summary', '')}). "
+                "Your upload is held temporarily in memory so you can retry or recover it.",
+                title="Recovery option — temporary upload preserved",
+                icon=":material/restore:",
+            )
+            with st.container(horizontal=True):
+                if st.button("Retry extraction", key=f"{key_prefix}_retry_rec", type="primary", icon=":material/refresh:"):
+                    if actor is not None:
+                        authorize_action(actor, patient, "upload_records")
+                    _run_document_ingestion(patient, rec_doc, coordinator, rules, lang)
+                    st.rerun()
+                if rec_doc.raw_text and st.button(
+                    "Edit text manually",
+                    key=f"{key_prefix}_edit_rec",
+                    icon=":material/edit_note:",
+                ):
+                    st.session_state[f"{key_prefix}_pasted_note"] = rec_doc.raw_text
+                    st.toast("Preserved text copied into manual input box below.")
+                    st.rerun()
+                if st.button("Discard temporary upload", key=f"{key_prefix}_drop_rec", icon=":material/delete:"):
+                    st.session_state["failed_extraction_recovery"] = None
+                    st.toast("Temporary upload discarded from memory.")
+                    st.rerun()
+
+    _render_pending_confirmations(patient, rules, key_prefix=f"{key_prefix}_docs", actor=actor)
 
     with st.form(f"{key_prefix}_doc_upload_form", border=True):
         uploaded = st.file_uploader(
@@ -153,26 +274,26 @@ def render_document_ingestion_panel(
                     st.session_state["session_uploaded_bytes"] = (
                         int(st.session_state.get("session_uploaded_bytes", 0)) + raw_size
                     )
-                stats, cycle, warn = coordinator.ingest_and_reconcile(
-                    patient=patient,
-                    doc=doc,
-                    rules=rules,
-                    lang=lang,
-                    acked_notifs=st.session_state.get("acked_notifs"),
-                    cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
-                    redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
-                )
-                st.session_state["extra_activity_entries"] = (
-                    cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
-                )[:12]
-                st.session_state["last_ingest_summary"] = (stats, warn)
+                _run_document_ingestion(patient, doc, coordinator, rules, lang)
                 st.rerun()
-        except ValueError as val_err:
+        except (ExtractionValidationError, ValueError) as val_err:
+            if uploaded is not None or pasted_text.strip():
+                fallback_doc = ingest_text_note(pasted_text.strip(), title="recovered_note.txt") if pasted_text.strip() else None
+                if fallback_doc is not None:
+                    st.session_state["failed_extraction_recovery"] = {
+                        "doc": fallback_doc,
+                        "error_summary": sanitize_plain_text(str(val_err), max_len=240),
+                    }
             st.error(
                 sanitize_plain_text(str(val_err), max_len=300),
                 title="File could not be uploaded",
                 icon=":material/gpp_maybe:",
             )
+
+    last_debug = st.session_state.get("last_extraction_debug")
+    if is_debug_view_allowed() and last_debug:
+        if st.checkbox("Developer / debug view (show redacted extraction JSON)", value=False, key=f"{key_prefix}_dev_json"):
+            st.json(last_debug)
 
 
 def render_patient_view(
@@ -225,6 +346,7 @@ def render_patient_view(
 
 
 def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:
+    _render_pending_confirmations(patient, st.session_state.get("safety_rules", {}), key_prefix="pat_ov", actor=actor)
     st.subheader(t("meds_heading", lang), icon=":material/medication:")
     meds_by_id = {m["med_id"]: m for m in patient.get("medications", [])}
 
