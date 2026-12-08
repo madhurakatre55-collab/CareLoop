@@ -1,0 +1,99 @@
+"""CareLoop: Agentic Recovery Guardian — Streamlit Application Entrypoint."""
+
+from __future__ import annotations
+
+from dotenv import load_dotenv
+import streamlit as st
+
+from agents.care_coordinator_agent import CareCoordinatorAgent
+from core.language import t
+from ui.caregiver_view import render_caregiver_view
+from ui.components import render_activity_feed, render_notification_center
+from ui.doctor_view import render_doctor_view
+from ui.layout import (
+    apply_accessibility_theme,
+    init_session_state,
+    persist_optional_local_state,
+    render_hero_and_disclaimer,
+    render_sidebar,
+)
+from ui.patient_view import render_patient_view
+
+load_dotenv()
+
+st.set_page_config(
+    page_title="CareLoop: Agentic Recovery Guardian",
+    page_icon=":material/health_and_safety:",
+    layout="wide",
+)
+
+init_session_state()
+apply_accessibility_theme()
+
+selected_role, active_patient, lang = render_sidebar()
+render_hero_and_disclaimer(lang=lang)
+
+coordinator = CareCoordinatorAgent()
+rules = st.session_state["safety_rules"]
+
+# Run Guardian cycle on current patient state so all feeds, triage, alerts, and handoff stay live
+cycle = coordinator.run_guardian_cycle(
+    patient=active_patient,
+    rules=rules,
+    lang=lang,
+    acked_notifs=st.session_state.get("acked_notifs"),
+    extra_entries=st.session_state.get("extra_activity_entries"),
+)
+
+# Top status summary strip for instant recovery situational awareness
+adherence = cycle.sentinel.adherence
+triage = cycle.sentinel.triage
+risk_badge_cfg = {
+    "red": ("red", ":material/emergency:", t("risk_red", lang)),
+    "yellow": ("orange", ":material/warning:", t("risk_yellow", lang)),
+    "green": ("green", ":material/check_circle:", t("risk_green", lang)),
+}.get(triage.risk_level, ("gray", ":material/info:", triage.risk_level))
+
+with st.container(border=True, key="careloop_status_strip"):
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.badge(risk_badge_cfg[2], icon=risk_badge_cfg[1], color=risk_badge_cfg[0])
+        st.badge(f"Adherence: {adherence.adherence_pct:.0f}%", icon=":material/medication:", color="blue")
+        st.badge(f"Care gaps: {len(cycle.sentinel.care_gaps)}", icon=":material/fact_check:", color="orange" if cycle.sentinel.care_gaps else "green")
+        if st.button(t("run_agent_btn", lang), type="primary", icon=":material/shield:"):
+            st.toast("CareLoop Guardian re-checked medications, symptoms, and care gaps.")
+            st.rerun()
+    st.caption(
+        f"Active patient: **{active_patient['name']}** | Discharged: {active_patient.get('discharge_date')} | "
+        f"Allergies: {', '.join(a['allergen'] for a in active_patient.get('allergies', [])) or 'None recorded'}"
+    )
+
+main_col, agent_col = st.columns([1.65, 1.0], gap="large")
+
+with main_col:
+    if selected_role == "Patient view":
+        render_patient_view(active_patient, cycle, coordinator, rules, lang)
+    elif selected_role == "Caregiver view":
+        render_caregiver_view(active_patient, cycle, coordinator, rules, lang)
+    else:
+        render_doctor_view(active_patient, cycle, lang)
+
+with agent_col:
+    agent_tabs = st.segmented_control(
+        "Guardian panel",
+        options=["nav_activity", "nav_notifications"],
+        default="nav_activity",
+        format_func=lambda k: t(k, lang),
+        label_visibility="collapsed",
+        key="guardian_panel_tab",
+    )
+    if (agent_tabs or "nav_activity") == "nav_activity":
+        render_activity_feed(cycle.activity_feed, lang=lang)
+    else:
+        role_default = {
+            "Patient view": "Patient",
+            "Caregiver view": "Caregiver",
+            "Doctor view": "Doctor",
+        }.get(selected_role, "All")
+        render_notification_center(cycle.notifications, role_filter_default=role_default, lang=lang)
+
+persist_optional_local_state()

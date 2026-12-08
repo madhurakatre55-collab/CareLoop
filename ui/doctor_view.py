@@ -1,0 +1,248 @@
+"""Doctor / Clinician Reviewer View: concise clinical handoff brief, draft approval, and QR summary."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from agents.care_coordinator_agent import GuardianCycleResult
+from core.handoff import (
+    build_compact_handoff_payload,
+    format_handoff_markdown,
+    generate_handoff_qr_bytes,
+)
+from core.language import t
+from core.timeline import build_longitudinal_timeline
+from ui.components import render_adherence_chart, render_risk_banner, render_timeline_section
+
+
+def render_doctor_view(
+    patient: dict[str, Any],
+    cycle: GuardianCycleResult,
+    lang: str,
+) -> None:
+    """Render the clinical handoff brief and human-in-the-loop review queue."""
+    doc_name = patient.get("care_circle", {}).get("clinician_name", "Clinician Reviewer")
+    st.header(f":material/medical_information: {t('role_doctor', lang)} — {doc_name}", anchor=False)
+    st.info(
+        "Clinician Decision-Maker Guardrail: CareLoop organizes home recovery logs and flags potential conflicts, "
+        "but never diagnoses, changes doses, or issues orders. Every AI draft requires clinician review.",
+        title="Human-in-the-loop clinical review",
+        icon=":material/verified_user:",
+    )
+
+    render_risk_banner(cycle.sentinel.triage, lang=lang)
+
+    brief = cycle.handoff_brief
+    pending_drafts = [d for d in patient.get("clinician_drafts", []) if d.get("status") == "pending_review"]
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Risk tier", brief["risk_level"], border=True, height="stretch")
+    c2.metric("Today's adherence", f"{brief['adherence']['today_pct']:.0f}%", border=True, height="stretch")
+    c3.metric("Safety alerts", str(len(brief["safety_alerts"])), border=True, height="stretch")
+    c4.metric("Pending AI drafts", str(len(pending_drafts)), border=True, height="stretch")
+
+    tab_labels = {
+        "handoff": t("doctor_handoff_heading", lang),
+        "drafts": "AI review drafts",
+        "timeline": "Adherence & timeline",
+    }
+    active_tab = st.segmented_control(
+        "Clinician sections",
+        options=list(tab_labels.keys()),
+        default="handoff",
+        format_func=lambda k: tab_labels[k],
+        label_visibility="collapsed",
+        key=f"doc_subnav_{patient['patient_id']}",
+    ) or "handoff"
+
+    if active_tab == "handoff":
+        _render_handoff_brief(patient, brief)
+    elif active_tab == "drafts":
+        _render_review_drafts(patient)
+    else:
+        st.subheader("Adherence trajectory", icon=":material/analytics:")
+        render_adherence_chart(patient, key_suffix="doctor")
+        render_timeline_section(build_longitudinal_timeline(patient), lang=lang)
+
+
+def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> None:
+    st.subheader("Clinical snapshot", icon=":material/clinical_notes:")
+    snapshot_map = {
+        "Patient": f"{brief['patient_name']} ({brief['age_sex']})",
+        "Hospital & discharge": f"{brief['discharge_date']} · {brief['hospital']}",
+        "Clinical context": brief["clinical_summary"],
+        "Recorded allergies": ", ".join(brief["allergies"]) or "None documented",
+        "Overdue critical doses": ", ".join(brief["adherence"]["overdue_critical"]) or "None",
+    }
+    st.table(
+        snapshot_map,
+        border="horizontal",
+        alt=f"Clinical snapshot for {brief['patient_name']} including allergies and discharge context",
+    )
+
+    if brief["safety_alerts"]:
+        st.subheader("Active medication & allergy safety flags", icon=":material/warning:")
+        for alert in brief["safety_alerts"]:
+            if alert["severity"] == "HIGH":
+                st.error(
+                    f"{alert['explanation']}\n\nSuggested clinician/pharmacist action: {alert['recommended_action']}",
+                    title=f"[HIGH] {alert['title']}",
+                    icon=":material/gpp_maybe:",
+                )
+            else:
+                st.warning(
+                    f"{alert['explanation']}\n\nSuggested check: {alert['recommended_action']}",
+                    title=f"[{alert['severity']}] {alert['title']}",
+                    icon=":material/warning:",
+                )
+
+    st.subheader("Reconciled medication list", icon=":material/medication:")
+    meds_df = pd.DataFrame(brief["medications"])
+    if not meds_df.empty:
+        meds_df["status"] = meds_df["flagged_hold"].map(lambda x: "HOLD FOR REVIEW" if x else "Active")
+        st.dataframe(
+            meds_df[["clinical_name", "clinical_regimen", "source_doc", "status"]],
+            alt="Reconciled clinical medication list with regimen, source document, and review status",
+            hide_index=True,
+            column_config={
+                "clinical_name": st.column_config.TextColumn("Medication"),
+                "clinical_regimen": st.column_config.TextColumn("Regimen"),
+                "source_doc": st.column_config.TextColumn("Source"),
+                "status": st.column_config.TextColumn("Status"),
+            },
+        )
+
+    col_sym, col_gaps = st.columns(2)
+    with col_sym:
+        with st.container(border=True, height="stretch", key="doc_sym_box"):
+            st.subheader("Recent home symptoms", icon=":material/monitor_heart:")
+            for s in brief["recent_symptoms"] or ["No symptoms logged."]:
+                st.markdown(f"- {s}")
+            if brief.get("recent_vitals"):
+                st.markdown("**Home vitals:**")
+                for v in brief["recent_vitals"]:
+                    st.caption(
+                        f"• {v.get('timestamp')}: BP {v.get('bp') or '—'} | "
+                        f"Sugar {v.get('sugar') or '—'} | Temp {v.get('temp') or '—'} | SpO2 {v.get('spo2') or '—'}"
+                    )
+    with col_gaps:
+        with st.container(border=True, height="stretch", key="doc_gap_box"):
+            st.subheader("Open care gaps", icon=":material/fact_check:")
+            for g in brief["care_gaps"] or ["No open care gaps."]:
+                st.markdown(f"- {g}")
+
+    with st.container(border=True, key="doc_questions_box"):
+        st.subheader("Patient & caregiver questions for visit", icon=":material/forum:")
+        for q in brief["patient_caregiver_questions"] or ["No questions submitted."]:
+            st.markdown(f"- {q}")
+
+    # QR Code + Shareable Handoff Brief Export
+    st.subheader("Next-clinic QR handoff & export", icon=":material/qr_code_2:")
+    compact_json, share_link = build_compact_handoff_payload(brief)
+    qr_bytes = generate_handoff_qr_bytes(compact_json)
+    md_text = format_handoff_markdown(brief)
+    json_text = json.dumps(brief, indent=2, ensure_ascii=False)
+
+    qr_col, export_col = st.columns([1, 1.6])
+    with qr_col:
+        st.image(
+            qr_bytes,
+            caption="Scan at clinic intake for compact handoff summary",
+            alt=f"QR code encoding compact CareLoop clinical handoff summary for {brief['patient_name']}",
+            width=220,
+        )
+    with export_col:
+        st.markdown("**Shareable handoff query link (demo):**")
+        st.code(share_link, language="text")
+        with st.expander("Inspect compact QR payload JSON", on_change="rerun") as exp:
+            if exp.open:
+                st.code(compact_json, language="json")
+        with st.container(horizontal=True):
+            st.download_button(
+                "Download brief (.md)",
+                data=md_text,
+                file_name=f"{patient['patient_id']}_handoff_brief.md",
+                mime="text/markdown",
+                icon=":material/download:",
+                type="primary",
+            )
+            st.download_button(
+                "Download structured JSON",
+                data=json_text,
+                file_name=f"{patient['patient_id']}_handoff_brief.json",
+                mime="application/json",
+                icon=":material/data_object:",
+            )
+
+
+def _render_review_drafts(patient: dict[str, Any]) -> None:
+    st.subheader("Clinician approval queue (human-in-the-loop)", icon=":material/approval:")
+    drafts = patient.get("clinician_drafts", [])
+    if not drafts:
+        st.success("No AI-generated drafts pending review.", icon=":material/task_alt:")
+        return
+
+    for idx, draft in enumerate(drafts):
+        status = draft.get("status", "pending_review")
+        badge_map = {
+            "pending_review": ("orange", ":material/pending_actions:", "Pending clinician review"),
+            "approved": ("green", ":material/check_circle:", "Reviewed & approved by clinician"),
+            "held": ("gray", ":material/pause_circle:", "Held / dismissed by clinician"),
+        }
+        b_color, b_icon, b_label = badge_map.get(status, ("blue", ":material/info:", status))
+
+        with st.container(border=True, key=f"doc_draft_{draft['draft_id']}_{idx}"):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.badge(b_label, icon=b_icon, color=b_color)
+                st.caption(f"Created: {draft.get('created_at', '')}")
+            st.markdown(f"**{draft.get('title', '')}**")
+            st.write(draft.get("draft_text", ""))
+
+            note_val = st.text_input(
+                "Clinician review note",
+                value=draft.get("clinician_note", ""),
+                key=f"doc_note_{draft['draft_id']}_{idx}",
+                placeholder="Document clinical decision or follow-up instruction...",
+            )
+            with st.container(horizontal=True):
+                if st.button(
+                    "Approve for visit note",
+                    key=f"doc_approve_{draft['draft_id']}_{idx}",
+                    type="primary",
+                    icon=":material/check:",
+                ):
+                    draft["status"] = "approved"
+                    draft["clinician_note"] = note_val
+                    patient.setdefault("timeline_events", []).append(
+                        {
+                            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                            "category": "clinician_review",
+                            "title": f"Clinician approved draft: {draft.get('title', '')}",
+                            "detail": note_val or "Approved by reviewing clinician.",
+                        }
+                    )
+                    st.toast("Draft approved by clinician.")
+                    st.rerun()
+
+                if st.button(
+                    "Hold / dismiss",
+                    key=f"doc_hold_{draft['draft_id']}_{idx}",
+                    icon=":material/pause:",
+                ):
+                    draft["status"] = "held"
+                    draft["clinician_note"] = note_val
+                    patient.setdefault("timeline_events", []).append(
+                        {
+                            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                            "category": "clinician_review",
+                            "title": f"Clinician held draft: {draft.get('title', '')}",
+                            "detail": note_val or "Marked as held for clinic discussion.",
+                        }
+                    )
+                    st.toast("Draft held.")
+                    st.rerun()

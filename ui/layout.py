@@ -1,0 +1,280 @@
+"""App-wide session state initialization, theming CSS loader, sidebar, and landing hero."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import streamlit as st
+
+from core.extraction import resolve_gemini_api_key
+from core.ingestion import load_demo_patients, load_safety_rules
+from core.language import SUPPORTED_LANGUAGES, t
+
+UI_DIR = Path(__file__).resolve().parent
+STYLES_PATH = UI_DIR / "styles.css"
+LOGO_PATH = UI_DIR / "logo.svg"
+LOCAL_STATE_PATH = UI_DIR.parent / "data" / "local_state.json"
+
+
+def _load_styles_css() -> str:
+    if STYLES_PATH.is_file():
+        return STYLES_PATH.read_text(encoding="utf-8")
+    return ""
+
+
+def init_session_state() -> None:
+    """Initialize all CareLoop session state cleanly in one place."""
+    if "patients_by_id" not in st.session_state:
+        loaded = None
+        if os.getenv("CARELOOP_ENABLE_LOCAL_PERSISTENCE", "false").lower() == "true" and LOCAL_STATE_PATH.is_file():
+            try:
+                loaded = json.loads(LOCAL_STATE_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                loaded = None
+
+        patients = loaded if isinstance(loaded, list) and loaded else load_demo_patients()
+        st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+
+    if "safety_rules" not in st.session_state:
+        st.session_state["safety_rules"] = load_safety_rules()
+
+    st.session_state.setdefault("active_patient_id", "pat_ramesh_01")
+    st.session_state.setdefault("active_role", "Patient view")
+    st.session_state.setdefault("lang", "en")
+    st.session_state.setdefault("large_text", False)
+    st.session_state.setdefault("high_contrast", False)
+    st.session_state.setdefault("voice_enabled", True)
+    st.session_state.setdefault("show_landing_overview", True)
+    st.session_state.setdefault("gemini_api_key_input", "")
+    st.session_state.setdefault("acked_notifs", set())
+    st.session_state.setdefault("extra_activity_entries", [])
+
+
+def persist_optional_local_state() -> None:
+    """Persist live demo state locally only when CARELOOP_ENABLE_LOCAL_PERSISTENCE=true."""
+    if os.getenv("CARELOOP_ENABLE_LOCAL_PERSISTENCE", "false").lower() != "true":
+        return
+    try:
+        patients = list(st.session_state["patients_by_id"].values())
+        LOCAL_STATE_PATH.write_text(json.dumps(patients, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def reset_demo_state() -> None:
+    """Reset all patient records, notifications, and activity entries back to clean demo data."""
+    patients = load_demo_patients()
+    st.session_state["patients_by_id"] = {p["patient_id"]: copy.deepcopy(p) for p in patients}
+    st.session_state["acked_notifs"] = set()
+    st.session_state["extra_activity_entries"] = []
+    if LOCAL_STATE_PATH.is_file():
+        try:
+            LOCAL_STATE_PATH.unlink()
+        except Exception:
+            pass
+
+
+def apply_accessibility_theme() -> None:
+    """Inject CareLoop accessibility CSS and conditional large-text / high-contrast rules."""
+    if LOGO_PATH.is_file():
+        st.logo(str(LOGO_PATH))
+
+    css = _load_styles_css()
+    if css:
+        st.html(f"<style>{css}</style>")
+
+    if st.session_state.get("large_text", False):
+        st.html(
+            """
+            <style>
+            p, li, label, span, div[data-testid="stMarkdownContainer"] {
+              font-size: 1.15rem !important;
+              line-height: 1.6 !important;
+            }
+            h1 { font-size: 2.3rem !important; }
+            h2 { font-size: 1.75rem !important; }
+            h3 { font-size: 1.4rem !important; }
+            </style>
+            """
+        )
+
+    if st.session_state.get("high_contrast", False):
+        st.html(
+            """
+            <style>
+            [data-testid="stAppViewContainer"],
+            [data-testid="stMain"] {
+              background-color: #FFFFFF !important;
+              color: #000000 !important;
+            }
+            [data-testid="stSidebar"] {
+              background-color: #F4F6F8 !important;
+              border-right: 2px solid #000000 !important;
+            }
+            .st-key-careloop_hero,
+            .st-key-careloop_status_strip {
+              background: #FFFFFF !important;
+              border: 2px solid #000000 !important;
+              border-left: 8px solid #000000 !important;
+            }
+            .careloop-loop-pill {
+              background: #FFFFFF !important;
+              color: #000000 !important;
+              border: 2px solid #000000 !important;
+            }
+            [data-testid="stVerticalBlockBorderWrapper"] {
+              border: 2px solid #000000 !important;
+            }
+            button:focus-visible,
+            input:focus-visible,
+            select:focus-visible,
+            textarea:focus-visible {
+              outline: 4px solid #000000 !important;
+              outline-offset: 2px !important;
+            }
+            </style>
+            """
+        )
+
+
+def _switch_role_callback(role_value: str) -> None:
+    st.session_state["active_role"] = role_value
+
+
+def render_sidebar() -> tuple[str, dict[str, Any], str]:
+    """Render sidebar navigation, role selector, patient profile switcher, language, and a11y toggles."""
+    lang = st.session_state.get("lang") or "en"
+    patients_map: dict[str, dict[str, Any]] = st.session_state["patients_by_id"]
+
+    with st.sidebar:
+        st.markdown(f"### :material/health_and_safety: {t('app_title', lang)}")
+
+        role_options = ["Patient view", "Caregiver view", "Doctor view"]
+        role_labels = {
+            "Patient view": f":material/person: {t('role_patient', lang)}",
+            "Caregiver view": f":material/family_restroom: {t('role_caregiver', lang)}",
+            "Doctor view": f":material/medical_information: {t('role_doctor', lang)}",
+        }
+        selected_role = st.radio(
+            t("sidebar_role_label", lang),
+            options=role_options,
+            format_func=lambda r: role_labels[r],
+            key="active_role",
+            bind="query-params",
+        )
+
+        patient_ids = list(patients_map.keys())
+        selected_pid = st.selectbox(
+            t("sidebar_patient_select", lang),
+            options=patient_ids,
+            format_func=lambda pid: f"{patients_map[pid]['name']} ({patients_map[pid]['age']}Y)",
+            key="active_patient_id",
+            bind="query-params",
+        )
+
+        selected_lang = st.segmented_control(
+            t("sidebar_language", lang),
+            options=list(SUPPORTED_LANGUAGES.keys()),
+            format_func=lambda code: {"en": "EN", "hi": "हिन्दी", "mr": "मराठी"}[code],
+            key="lang",
+            bind="query-params",
+        )
+        lang = selected_lang or "en"
+
+        st.markdown(f"#### :material/accessibility_new: {t('sidebar_a11y_heading', lang)}")
+        st.toggle(t("large_text_label", lang), key="large_text")
+        st.toggle(t("high_contrast_label", lang), key="high_contrast")
+        st.toggle(t("voice_mode_label", lang), key="voice_enabled")
+        st.toggle("Show landing overview", key="show_landing_overview")
+
+        gemini_exp = st.expander("Gemini AI configuration", icon=":material/auto_awesome:", on_change="rerun")
+        if gemini_exp.open:
+            with gemini_exp:
+                st.text_input(
+                    "Optional Gemini API key",
+                    type="password",
+                    key="gemini_api_key_input",
+                    placeholder="Leave blank for offline demo mode",
+                )
+                st.caption(
+                    "Uses official google-genai Interactions API (`gemini-4-hydrogen`) when a key is provided; "
+                    "otherwise uses CareLoop's built-in offline structured parser."
+                )
+
+        if st.button(t("reset_demo_btn", lang), icon=":material/restart_alt:", width="stretch"):
+            reset_demo_state()
+            st.toast("Demo data reset.")
+            st.rerun()
+
+        st.caption(
+            "RBAC-ready demo switcher: permissions are scoped per care-circle actor in the underlying data model."
+        )
+        st.caption(t("disclaimer_banner", lang))
+
+    return selected_role, patients_map[selected_pid], lang
+
+
+def render_hero_and_disclaimer(lang: str = "en") -> None:
+    """Display title, mandatory non-medical-device disclaimer, landing problem statement, and role entry cards."""
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.title(t("app_title", lang), anchor=False)
+        has_gemini = bool(resolve_gemini_api_key(st.session_state.get("gemini_api_key_input", "")))
+        if has_gemini:
+            st.badge("Gemini 4 Hydrogen Connected", icon=":material/auto_awesome:", color="green")
+        else:
+            st.badge("Offline Demo Mode", icon=":material/offline_bolt:", color="blue")
+
+    st.warning(
+        t("disclaimer_banner", lang),
+        title="Important safety & prototype notice",
+        icon=":material/health_and_safety:",
+    )
+
+    if st.session_state.get("show_landing_overview", True):
+        with st.container(border=True, key="careloop_hero"):
+            st.markdown(f"**{t('problem_statement', lang)}**")
+            st.markdown(f"#### {t('app_tagline', lang)}")
+            st.caption(f"**{t('closed_loop_title', lang)}**")
+            loop_html = (
+                '<div class="careloop-loop-strip" role="list" aria-label="Closed-loop recovery workflow">'
+                f'<span class="careloop-loop-pill" role="listitem">{t("loop_step_1", lang)}</span>'
+                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
+                f'<span class="careloop-loop-pill" role="listitem">{t("loop_step_2", lang)}</span>'
+                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
+                f'<span class="careloop-loop-pill" role="listitem">{t("loop_step_3", lang)}</span>'
+                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
+                f'<span class="careloop-loop-pill" role="listitem">{t("loop_step_4", lang)}</span>'
+                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
+                f'<span class="careloop-loop-pill" role="listitem">{t("loop_step_5", lang)}</span>'
+                '<span class="careloop-loop-arrow" aria-hidden="true">-&gt;</span>'
+                f'<span class="careloop-loop-pill" role="listitem">{t("loop_step_6", lang)}</span>'
+                "</div>"
+            )
+            st.html(loop_html)
+
+            role_cols = st.columns(3)
+            role_cards = [
+                ("Patient view", t("role_patient", lang), t("role_card_patient_desc", lang), ":material/person:"),
+                ("Caregiver view", t("role_caregiver", lang), t("role_card_caregiver_desc", lang), ":material/family_restroom:"),
+                ("Doctor view", t("role_doctor", lang), t("role_card_doctor_desc", lang), ":material/medical_information:"),
+            ]
+            active_role = st.session_state.get("active_role", "Patient view")
+            for col, (role_val, role_title, role_desc, icon_name) in zip(role_cols, role_cards):
+                with col:
+                    with st.container(border=True, height="stretch"):
+                        st.markdown(f"**{icon_name} {role_title}**")
+                        st.caption(role_desc)
+                        st.space("stretch")
+                        st.button(
+                            role_title,
+                            key=f"hero_switch_{role_val.replace(' ', '_')}",
+                            type="primary" if active_role == role_val else "secondary",
+                            icon=icon_name,
+                            width="stretch",
+                            on_click=_switch_role_callback,
+                            args=(role_val,),
+                        )

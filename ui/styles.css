@@ -1,0 +1,80 @@
+/* CareLoop: Calm Healthcare Palette + Accessibility & Responsive Frontend Styles */
+
+:root {
+  --careloop-teal: #0F6B75;
+  --careloop-teal-dark: #0B4F57;
+  --careloop-teal-soft: #E6F4F6;
+  --careloop-navy: #102A43;
+  --careloop-border: #CBD5E1;
+  --careloop-red: #B42318;
+  --careloop-red-bg: #FEF3F2;
+  --careloop-amber: #B54708;
+  --careloop-amber-bg: #FFFAEB;
+  --careloop-green: #067647;
+  --careloop-green-bg: #ECFDF3;
+}
+
+/* Preserve crisp keyboard focus rings across all interactive elements */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #0F6B75 !important;
+  outline-offset: 2px !important;
+}
+
+/* Branded CareLoop Hero Card */
+.st-key-careloop_hero {
+  background: linear-gradient(135deg, #F0F9FA 0%, #FFFFFF 100%);
+  border: 1px solid #B6DCE0;
+  border-left: 6px solid #0F6B75;
+  border-radius: 14px;
+  padding: 1.15rem 1.35rem;
+}
+
+/* Status Summary Strip */
+.st-key-careloop_status_strip {
+  background: #F8FAFC;
+  border: 1px solid #D9E2EC;
+  border-radius: 10px;
+  padding: 0.6rem 0.9rem;
+}
+
+.careloop-loop-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  margin-top: 0.55rem;
+  margin-bottom: 0.45rem;
+}
+
+.careloop-loop-pill {
+  background: #E6F4F6;
+  color: #0B4F57;
+  border: 1px solid #9BD0D6;
+  border-radius: 999px;
+  padding: 0.28rem 0.72rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.careloop-loop-arrow {
+  color: #0F6B75;
+  font-weight: 700;
+}
+
+/* Mobile-first responsive adjustments */
+@media (max-width: 640px) {
+  .careloop-loop-strip {
+    gap: 0.3rem;
+  }
+  .careloop-loop-pill {
+    font-size: 0.78rem;
+    padding: 0.22rem 0.55rem;
+  }
+  .st-key-careloop_hero {
+    padding: 0.85rem 0.95rem;
+  }
+}
