@@ -287,9 +287,9 @@ def _make_image_bytes(fmt: str) -> bytes:
 BINARY_INGESTION_CASES = [
     ("case_071_png", "scan.png", _make_image_bytes("PNG"), "image", "image/png"),
     ("case_072_jpg", "rx.jpg", _make_image_bytes("JPEG"), "image", "image/jpeg"),
-    ("case_073_webp", "lab.webp", _make_image_bytes("WEBP"), "image", "image/jpeg"),
-    ("case_074_pdf", "discharge.pdf", b"%PDF-1.4\n1 0 obj <<>> endobj", "pdf", "application/pdf"),
-    ("case_075_md", "notes.md", b"# Discharge\nTab Metformin 500 mg", "text", "text/markdown"),
+    ("case_073_jpeg", "lab.jpeg", _make_image_bytes("JPEG"), "image", "image/jpeg"),
+    ("case_074_pdf", "discharge.pdf", b"%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF", "pdf", "application/pdf"),
+    ("case_075_txt", "notes.txt", b"Discharge\nTab Metformin 500 mg", "text", "text/plain"),
 ]
 
 
