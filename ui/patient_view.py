@@ -9,8 +9,18 @@ import streamlit as st
 
 from agents.care_coordinator_agent import CareCoordinatorAgent, GuardianCycleResult
 from core.adherence import update_dose_status
-from core.authz import ActorContext, authorize_action
+from core.authz import (
+    ActorContext,
+    authorize_action,
+    authorized_update_sharing_permissions,
+)
 from core.extraction_validator import ExtractionValidationError, is_debug_view_allowed
+from core.handoff import (
+    build_compact_handoff_payload,
+    build_export_handoff_json,
+    format_handoff_markdown,
+    generate_handoff_qr_bytes,
+)
 from core.ingestion import (
     MAX_TEXT_CHARS,
     IngestedDocument,
@@ -23,6 +33,7 @@ from core.recovery_plan import confirm_staged_extraction_item
 from core.timeline import build_longitudinal_timeline
 from core.validation import (
     mask_emergency_contact_display,
+    mask_person_initials,
     mask_sensitive_identifiers,
     sanitize_markdown_text,
     sanitize_plain_text,
@@ -81,7 +92,7 @@ def _render_pending_confirmations(
                     ):
                         if actor is not None:
                             authorize_action(actor, patient, "upload_records")
-                        msg = confirm_staged_extraction_item(patient, item_id, approve=True, rules=rules)
+                        msg = confirm_staged_extraction_item(patient, item_id, approve=True, rules=rules, actor=actor)
                         st.toast(msg)
                         st.rerun()
                     if st.button(
@@ -91,7 +102,7 @@ def _render_pending_confirmations(
                     ):
                         if actor is not None:
                             authorize_action(actor, patient, "upload_records")
-                        msg = confirm_staged_extraction_item(patient, item_id, approve=False, rules=rules)
+                        msg = confirm_staged_extraction_item(patient, item_id, approve=False, rules=rules, actor=actor)
                         st.toast(msg)
                         st.rerun()
 
@@ -102,6 +113,7 @@ def _run_document_ingestion(
     coordinator: CareCoordinatorAgent,
     rules: dict[str, Any],
     lang: str,
+    actor: ActorContext | None = None,
 ) -> None:
     stats, cycle, warn = coordinator.ingest_and_reconcile(
         patient=patient,
@@ -111,6 +123,7 @@ def _run_document_ingestion(
         acked_notifs=st.session_state.get("acked_notifs"),
         cloud_consent_granted=bool(st.session_state.get("cloud_ai_consent", False)),
         redact_cloud_pii=bool(st.session_state.get("redact_cloud_pii", True)),
+        actor=actor,
     )
     st.session_state["extra_activity_entries"] = (
         cycle.activity_feed[:2] + st.session_state.get("extra_activity_entries", [])
@@ -172,7 +185,7 @@ def render_document_ingestion_panel(
                     if actor is not None:
                         authorize_action(actor, patient, "upload_records")
                     doc = ingest_text_note(sample_info["text"], title=sample_info["filename"])
-                    _run_document_ingestion(patient, doc, coordinator, rules, lang)
+                    _run_document_ingestion(patient, doc, coordinator, rules, lang, actor=actor)
                     st.rerun()
 
     last_ingest = st.session_state.pop("last_ingest_summary", None)
@@ -225,7 +238,7 @@ def render_document_ingestion_panel(
                 if st.button("Retry extraction", key=f"{key_prefix}_retry_rec", type="primary", icon=":material/refresh:"):
                     if actor is not None:
                         authorize_action(actor, patient, "upload_records")
-                    _run_document_ingestion(patient, rec_doc, coordinator, rules, lang)
+                    _run_document_ingestion(patient, rec_doc, coordinator, rules, lang, actor=actor)
                     st.rerun()
                 if rec_doc.raw_text and st.button(
                     "Edit text manually",
@@ -287,7 +300,7 @@ def render_document_ingestion_panel(
                     st.session_state["session_uploaded_bytes"] = (
                         int(st.session_state.get("session_uploaded_bytes", 0)) + raw_size
                     )
-                _run_document_ingestion(patient, doc, coordinator, rules, lang)
+                _run_document_ingestion(patient, doc, coordinator, rules, lang, actor=actor)
                 st.rerun()
         except (ExtractionValidationError, ValueError) as val_err:
             if uploaded is not None or pasted_text.strip():
@@ -350,12 +363,93 @@ def render_patient_view(
 
     if active_tab == "nav_overview":
         _render_todays_plan(patient, lang, actor=actor)
+        _render_patient_sharing_and_handoff(patient, cycle.handoff_brief, lang, actor=actor)
     elif active_tab == "nav_symptoms":
         _render_symptom_checkin(patient, lang, actor=actor)
     elif active_tab == "nav_documents":
         render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="pat", actor=actor)
     else:
-        render_timeline_section(build_longitudinal_timeline(patient), lang=lang)
+        render_timeline_section(build_longitudinal_timeline(patient, actor=actor), lang=lang)
+
+
+def _render_patient_sharing_and_handoff(
+    patient: dict[str, Any],
+    brief: dict[str, Any],
+    lang: str,
+    actor: ActorContext | None = None,
+) -> None:
+    """Let only the owning patient configure sharing permissions and export their own handoff."""
+    pid = str(patient.get("patient_id", ""))
+    perms = patient.get("sharing_permissions") or {}
+
+    with st.expander("Privacy & care-circle sharing controls", icon=":material/admin_panel_settings:", on_change="rerun") as share_exp:
+        if share_exp.open:
+            with st.form(f"pat_sharing_form_{pid}", border=False):
+                cg_share = st.checkbox(
+                    "Allow linked caregiver to view my tasks, adherence & alerts",
+                    value=bool(perms.get("share_with_caregiver", True)),
+                    key=f"pat_share_cg_{pid}",
+                )
+                doc_share = st.checkbox(
+                    "Share doctor handoff brief with my linked clinician",
+                    value=bool(perms.get("share_handoff_with_doctor", True)),
+                    key=f"pat_share_doc_{pid}",
+                )
+                raw_share = st.checkbox(
+                    "Allow linked clinician to view my raw uploaded document summaries",
+                    value=bool(perms.get("share_raw_docs_with_doctor", False)),
+                    key=f"pat_share_raw_{pid}",
+                )
+                if st.form_submit_button("Save sharing preferences", icon=":material/save:"):
+                    authorized_update_sharing_permissions(
+                        st.session_state["patients_by_id"],
+                        pid,
+                        actor,
+                        share_with_caregiver=cg_share,
+                        share_handoff_with_doctor=doc_share,
+                        share_raw_docs_with_doctor=raw_share,
+                    )
+                    st.toast("Sharing preferences updated.")
+                    st.rerun()
+
+    with st.expander("Generate my clinic handoff & QR", icon=":material/qr_code_2:", on_change="rerun") as qr_exp:
+        if qr_exp.open:
+            if actor is not None:
+                authorize_action(actor, patient, "generate_own_handoff")
+            compact_json, share_link = build_compact_handoff_payload(
+                brief,
+                session_id=str(st.session_state.get("session_id", "")),
+                actor=actor,
+                patient=patient,
+            )
+            qr_bytes = generate_handoff_qr_bytes(compact_json)
+            md_text = format_handoff_markdown(brief, actor=actor, patient=patient)
+            json_text = build_export_handoff_json(brief, actor=actor, patient=patient)
+            qcol, ecol = st.columns([1, 1.5])
+            with qcol:
+                st.image(
+                    qr_bytes,
+                    caption="Minimal QR summary (initials + risk + adherence; expires after 30 min)",
+                    alt=f"QR intake summary for {mask_person_initials(str(brief.get('patient_name', 'Patient')))}",
+                    width=190,
+                )
+            with ecol:
+                st.code(share_link, language="text")
+                with st.container(horizontal=True):
+                    st.download_button(
+                        "Download my brief (.md)",
+                        data=md_text,
+                        file_name="careloop_my_handoff.md",
+                        mime="text/markdown",
+                        key=f"pat_dl_md_{pid}",
+                    )
+                    st.download_button(
+                        "Download my JSON",
+                        data=json_text,
+                        file_name="careloop_my_handoff.json",
+                        mime="application/json",
+                        key=f"pat_dl_json_{pid}",
+                    )
 
 
 def _render_todays_plan(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:

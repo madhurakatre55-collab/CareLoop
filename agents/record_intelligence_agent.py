@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from agents import AgentActivityEntry
+from core.authz import ActorContext, authorize_action, is_strict_auth_mode
 from core.extraction import (
     DEFAULT_GEMINI_MODEL,
     extract_medical_document,
@@ -30,8 +31,11 @@ class RecordIntelligenceAgent:
         rules: dict[str, Any] | None = None,
         cloud_consent_granted: bool = True,
         redact_cloud_pii: bool = True,
+        actor: ActorContext | None = None,
     ) -> tuple[dict[str, Any], list[AgentActivityEntry], Optional[str]]:
         """Extract structured JSON from `doc`, validate all fields, stage confirmations, and log actions."""
+        if actor is not None or is_strict_auth_mode():
+            authorize_action(actor, patient, "upload_records")
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         safe_name = sanitize_filename(doc.filename)
         injection_detected = detect_prompt_injection(doc.raw_text) or detect_prompt_injection(safe_name)

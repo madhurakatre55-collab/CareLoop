@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 import streamlit as st
 
 from agents.care_coordinator_agent import CareCoordinatorAgent
-from core.authz import authorize_action, build_demo_actor
+from core.authz import authorize_action, resolve_session_actor
 from core.language import t
 from ui.caregiver_view import render_caregiver_view
 from ui.components import render_activity_feed, render_notification_center
@@ -32,9 +32,27 @@ init_session_state()
 apply_accessibility_theme()
 
 selected_role, active_patient, lang = render_sidebar()
-actor = build_demo_actor(selected_role, active_patient)
+actor = resolve_session_actor(
+    selected_role,
+    active_patient,
+    pinned_actor=st.session_state.get("pinned_actor"),
+    lock_identity=bool(st.session_state.get("lock_actor_identity", False)),
+)
 
 render_hero_and_disclaimer(lang=lang)
+
+view_cap_map = {
+    "Patient view": "view_plain_recovery_plan",
+    "Caregiver view": "view_care_tasks",
+    "Doctor view": "view_clinical_handoff",
+}
+try:
+    authorize_action(actor, active_patient, view_cap_map.get(selected_role, "view_plain_recovery_plan"))
+except PermissionError as auth_err:
+    st.error(str(auth_err), title="Access denied", icon=":material/lock:")
+    st.caption("Authorized care-circle credentials and explicit patient sharing consent are required to access this view.")
+    persist_optional_local_state()
+    st.stop()
 
 coordinator = CareCoordinatorAgent()
 rules = st.session_state["safety_rules"]
@@ -45,6 +63,7 @@ cycle = coordinator.run_guardian_cycle(
     lang=lang,
     acked_notifs=st.session_state.get("acked_notifs"),
     extra_entries=st.session_state.get("extra_activity_entries"),
+    actor=actor,
 )
 
 adherence = cycle.sentinel.adherence

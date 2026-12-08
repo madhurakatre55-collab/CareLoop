@@ -42,6 +42,7 @@ def render_caregiver_view(
     """Render the Family Caregiver dashboard for coordinating care at home."""
     if actor is not None:
         authorize_action(actor, patient, "view_care_tasks")
+        authorize_action(actor, patient, "view_adherence_and_alerts")
 
     cg_name = patient.get("care_circle", {}).get("caregiver_name", "Family Caregiver")
     cg_chan = patient.get("care_circle", {}).get("caregiver_phone_label", "")
@@ -85,7 +86,7 @@ def render_caregiver_view(
     elif active_tab == "nav_documents":
         render_document_ingestion_panel(patient, coordinator, rules, lang, key_prefix="cg", actor=actor)
     else:
-        render_timeline_section(build_longitudinal_timeline(patient), lang=lang)
+        render_timeline_section(build_longitudinal_timeline(patient, actor=actor), lang=lang)
 
 
 def _render_care_tasks(patient: dict[str, Any], lang: str, actor: ActorContext | None = None) -> None:

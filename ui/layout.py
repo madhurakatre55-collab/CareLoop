@@ -11,7 +11,7 @@ from typing import Any
 
 import streamlit as st
 
-from core.authz import is_strict_auth_mode
+from core.authz import build_demo_actor, is_strict_auth_mode
 from core.gemini_client import validate_startup_api_key
 from core.handoff import revoke_session_handoff_tokens
 from core.ingestion import load_demo_patients, load_safety_rules
@@ -65,7 +65,13 @@ def _build_cleared_patient_profile() -> dict[str, Any]:
         "doctor_questions": [],
         "clinician_drafts": [],
         "timeline_events": [],
+        "uploaded_documents": [],
         "care_circle": {},
+        "sharing_permissions": {
+            "share_with_caregiver": False,
+            "share_handoff_with_doctor": False,
+            "share_raw_docs_with_doctor": False,
+        },
     }
 
 
@@ -110,6 +116,20 @@ def init_session_state() -> None:
     st.session_state.setdefault("last_extraction_debug", None)
     st.session_state.setdefault("acked_notifs", set())
     st.session_state.setdefault("extra_activity_entries", [])
+    st.session_state.setdefault("lock_actor_identity", False)
+    st.session_state.setdefault("pinned_actor", None)
+
+
+def _sync_pinned_actor_callback() -> None:
+    """Pin or clear the authenticated demo ActorContext when toggling IDOR lock."""
+    if st.session_state.get("lock_actor_identity", False):
+        patients_map = st.session_state.get("patients_by_id", {})
+        active_pid = st.session_state.get("active_patient_id", "pat_ramesh_01")
+        active_patient = patients_map.get(active_pid, {})
+        role_label = st.session_state.get("active_role", "Patient view")
+        st.session_state["pinned_actor"] = build_demo_actor(role_label, active_patient)
+    else:
+        st.session_state["pinned_actor"] = None
 
 
 def persist_optional_local_state() -> None:
@@ -143,6 +163,8 @@ def _clear_volatile_session_keys(*, rotate_session: bool = False) -> None:
     st.session_state["last_ingest_summary"] = None
     st.session_state["acked_notifs"] = set()
     st.session_state["extra_activity_entries"] = []
+    st.session_state["lock_actor_identity"] = False
+    st.session_state["pinned_actor"] = None
 
 
 def reset_demo_state() -> None:
@@ -295,6 +317,12 @@ def render_sidebar() -> tuple[str, dict[str, Any], str]:
         st.toggle(t("high_contrast_label", lang), key="high_contrast")
         st.toggle(t("voice_mode_label", lang), key="voice_enabled")
         st.toggle("Show landing overview", key="show_landing_overview")
+        st.toggle(
+            "Lock identity (RBAC/IDOR guard)",
+            key="lock_actor_identity",
+            on_change=_sync_pinned_actor_callback,
+            help="Locks your signed-in actor ID so switching to another patient or role enforces backend Access denied.",
+        )
 
         pending_toast = st.session_state.pop("pending_toast", None)
         if pending_toast:

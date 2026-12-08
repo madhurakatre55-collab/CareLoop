@@ -10,6 +10,7 @@ from agents import AgentActivityEntry
 from agents.record_intelligence_agent import RecordIntelligenceAgent
 from agents.recovery_planner_agent import RecoveryPlannerAgent
 from agents.safety_sentinel_agent import SafetySentinelAgent, SentinelReport
+from core.authz import ActorContext, authorize_action, is_strict_auth_mode
 from core.handoff import build_handoff_brief
 from core.ingestion import IngestedDocument
 from core.notifications import NotificationItem, build_prioritized_notifications
@@ -43,8 +44,20 @@ class CareCoordinatorAgent:
         lang: str = "en",
         acked_notifs: set[str] | None = None,
         extra_entries: list[AgentActivityEntry] | None = None,
+        actor: ActorContext | None = None,
     ) -> GuardianCycleResult:
         """Evaluate full patient state, route alerts, prepare handoff brief, and log activity."""
+        if actor is not None or is_strict_auth_mode():
+            if actor is None:
+                authorize_action(None, patient, "view_plain_recovery_plan")
+            elif actor.role_key == "caregiver":
+                authorize_action(actor, patient, "view_care_tasks")
+                authorize_action(actor, patient, "view_adherence_and_alerts")
+            elif actor.role_key == "doctor":
+                authorize_action(actor, patient, "view_clinical_handoff")
+            else:
+                authorize_action(actor, patient, "view_plain_recovery_plan")
+
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         sentinel = self.sentinel_agent.evaluate(patient, rules)
         notifications = build_prioritized_notifications(
@@ -54,13 +67,24 @@ class CareCoordinatorAgent:
             care_gaps=sentinel.care_gaps,
             existing_acked=acked_notifs,
         )
-        handoff_brief = build_handoff_brief(
-            patient=patient,
-            adherence=sentinel.adherence,
-            safety_alerts=sentinel.safety_alerts,
-            triage=sentinel.triage,
-            care_gaps=sentinel.care_gaps,
-        )
+        if actor is not None and actor.role_key == "caregiver":
+            handoff_brief = {
+                "restricted": True,
+                "risk_level": sentinel.triage.risk_level.upper(),
+                "adherence": {"today_pct": sentinel.adherence.adherence_pct},
+                "safety_alerts": [],
+                "care_gaps": [],
+                "patient_caregiver_questions": [],
+            }
+        else:
+            handoff_brief = build_handoff_brief(
+                patient=patient,
+                adherence=sentinel.adherence,
+                safety_alerts=sentinel.safety_alerts,
+                triage=sentinel.triage,
+                care_gaps=sentinel.care_gaps,
+                actor=actor,
+            )
         spoken_summary = self.planner_agent.build_spoken_summary(patient, lang=lang)
 
         feed: list[AgentActivityEntry] = []
@@ -105,6 +129,7 @@ class CareCoordinatorAgent:
         acked_notifs: set[str] | None = None,
         cloud_consent_granted: bool = True,
         redact_cloud_pii: bool = True,
+        actor: ActorContext | None = None,
     ) -> tuple[dict[str, Any], GuardianCycleResult, Optional[str]]:
         """Process a newly uploaded medical document and immediately run the Guardian safety cycle."""
         merge_stats, doc_entries, warning_note = self.record_agent.process_document(
@@ -113,6 +138,7 @@ class CareCoordinatorAgent:
             rules=rules,
             cloud_consent_granted=cloud_consent_granted,
             redact_cloud_pii=redact_cloud_pii,
+            actor=actor,
         )
         cycle = self.run_guardian_cycle(
             patient=patient,
@@ -120,5 +146,6 @@ class CareCoordinatorAgent:
             lang=lang,
             acked_notifs=acked_notifs,
             extra_entries=doc_entries,
+            actor=actor,
         )
         return merge_stats, cycle, warning_note

@@ -10,7 +10,12 @@ import pandas as pd
 import streamlit as st
 
 from agents.care_coordinator_agent import GuardianCycleResult
-from core.authz import ActorContext, authorize_action
+from core.authz import (
+    ActorContext,
+    authorize_action,
+    authorized_read_raw_documents,
+    authorized_review_draft,
+)
 from core.handoff import (
     build_compact_handoff_payload,
     build_export_handoff_json,
@@ -73,16 +78,20 @@ def render_doctor_view(
     ) or "handoff"
 
     if active_tab == "handoff":
-        _render_handoff_brief(patient, brief)
+        _render_handoff_brief(patient, brief, actor=actor)
     elif active_tab == "drafts":
         _render_review_drafts(patient, actor=actor)
     else:
         st.subheader("Adherence trajectory", icon=":material/analytics:")
         render_adherence_chart(patient, key_suffix="doctor")
-        render_timeline_section(build_longitudinal_timeline(patient), lang=lang)
+        render_timeline_section(build_longitudinal_timeline(patient, actor=actor), lang=lang)
 
 
-def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> None:
+def _render_handoff_brief(
+    patient: dict[str, Any],
+    brief: dict[str, Any],
+    actor: ActorContext | None = None,
+) -> None:
     st.info(
         t("ai_extraction_disclaimer", "en"),
         title="Verify AI-extracted records",
@@ -161,14 +170,42 @@ def _render_handoff_brief(patient: dict[str, Any], brief: dict[str, Any]) -> Non
         for q in brief["patient_caregiver_questions"] or ["No questions submitted."]:
             st.markdown(f"- {sanitize_markdown_text(str(q), 300)}")
 
+    st.subheader("Raw uploaded documents", icon=":material/folder_shared:")
+    perms = patient.get("sharing_permissions") or {}
+    if perms.get("share_raw_docs_with_doctor"):
+        try:
+            docs = authorized_read_raw_documents(
+                st.session_state["patients_by_id"],
+                patient["patient_id"],
+                actor,
+            )
+            if not docs:
+                st.caption("No uploaded documents on file in this session.")
+            else:
+                for doc_item in docs:
+                    st.caption(
+                        f"• {sanitize_plain_text(str(doc_item.get('timestamp', '')), 30)} — "
+                        f"**{sanitize_plain_text(str(doc_item.get('document_type', 'record')), 40)}**: "
+                        f"{mask_sensitive_identifiers(sanitize_plain_text(str(doc_item.get('summary', '')), 200))}"
+                    )
+        except PermissionError as err:
+            st.warning(str(err), icon=":material/lock:")
+    else:
+        st.info(
+            "Raw uploaded documents are withheld by patient privacy settings unless explicitly shared.",
+            icon=":material/lock:",
+        )
+
     st.subheader("Next-clinic QR handoff & export", icon=":material/qr_code_2:")
     compact_json, share_link = build_compact_handoff_payload(
         brief,
         session_id=str(st.session_state.get("session_id", "")),
+        actor=actor,
+        patient=patient,
     )
     qr_bytes = generate_handoff_qr_bytes(compact_json)
-    md_text = format_handoff_markdown(brief)
-    json_text = build_export_handoff_json(brief)
+    md_text = format_handoff_markdown(brief, actor=actor, patient=patient)
+    json_text = build_export_handoff_json(brief, actor=actor, patient=patient)
 
     qr_col, export_col = st.columns([1, 1.6])
     with qr_col:
@@ -242,18 +279,13 @@ def _render_review_drafts(patient: dict[str, Any], actor: ActorContext | None = 
                     type="primary",
                     icon=":material/check:",
                 ):
-                    if actor is not None:
-                        authorize_action(actor, patient, "approve_or_hold_escalations")
-                    safe_note = sanitize_plain_text(note_val, max_len=300)
-                    draft["status"] = "approved"
-                    draft["clinician_note"] = safe_note
-                    patient.setdefault("timeline_events", []).append(
-                        {
-                            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                            "category": "clinician_review",
-                            "title": f"Clinician approved draft: {draft.get('title', '')}",
-                            "detail": safe_note or "Approved by reviewing clinician.",
-                        }
+                    authorized_review_draft(
+                        st.session_state["patients_by_id"],
+                        patient["patient_id"],
+                        str(draft["draft_id"]),
+                        "approved",
+                        note_val,
+                        actor,
                     )
                     st.toast("Draft approved by clinician.")
                     st.rerun()
@@ -263,18 +295,13 @@ def _render_review_drafts(patient: dict[str, Any], actor: ActorContext | None = 
                     key=f"doc_hold_{draft['draft_id']}_{idx}",
                     icon=":material/pause:",
                 ):
-                    if actor is not None:
-                        authorize_action(actor, patient, "approve_or_hold_escalations")
-                    safe_note = sanitize_plain_text(note_val, max_len=300)
-                    draft["status"] = "held"
-                    draft["clinician_note"] = safe_note
-                    patient.setdefault("timeline_events", []).append(
-                        {
-                            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                            "category": "clinician_review",
-                            "title": f"Clinician held draft: {draft.get('title', '')}",
-                            "detail": safe_note or "Marked as held for clinic discussion.",
-                        }
+                    authorized_review_draft(
+                        st.session_state["patients_by_id"],
+                        patient["patient_id"],
+                        str(draft["draft_id"]),
+                        "held",
+                        note_val,
+                        actor,
                     )
                     st.toast("Draft held.")
                     st.rerun()
